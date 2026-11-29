@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="x-apple-disable-message-reformatting">
+    <title>Подтвердите адрес электронной почты</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#f1eef5;color:#282431;font-family:Arial,Helvetica,sans-serif;">
+    <div style="display:none;font-size:1px;color:#f1eef5;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">
+      Подтвердите адрес, чтобы войти в Литеру и сохранить свои книги.
+    </div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f1eef5;">
+      <tr>
+        <td align="center" style="padding:36px 16px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#171521;border:1px solid #393447;border-radius:16px;">
+            <tr>
+              <td style="padding:32px 36px 12px;">
+                <p style="margin:0;color:#d9bd82;font-family:Georgia,'Times New Roman',serif;font-size:24px;letter-spacing:1px;">✦ Литера</p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:18px 36px 36px;">
+                <p style="margin:0 0 12px;color:#b8b2c5;font-size:12px;font-weight:bold;letter-spacing:2px;text-transform:uppercase;">ВАША КНИЖНАЯ МАСТЕРСКАЯ</p>
+                <h1 style="margin:0 0 18px;color:#faf8ff;font-family:Georgia,'Times New Roman',serif;font-size:30px;font-weight:normal;line-height:1.2;">Подтвердите свой адрес</h1>
+                <p style="margin:0 0 26px;color:#d2ceda;font-size:16px;line-height:1.65;">Остался один шаг — подтвердите почту, чтобы войти в Литеру и хранить свои истории в личной библиотеке.</p>
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                  <tr>
+                    <td align="center" style="border-radius:8px;background-color:#b99a61;">
+                      <a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:14px 22px;color:#211b28;font-size:15px;font-weight:bold;text-decoration:none;">Подтвердить адрес</a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:28px 0 8px;color:#b8b2c5;font-size:13px;line-height:1.6;">Если кнопка не работает, скопируйте эту ссылку в браузер:</p>
+                <p style="margin:0;overflow-wrap:anywhere;word-break:break-word;">
+                  <a href="{{ .ConfirmationURL }}" style="color:#d9bd82;font-size:13px;line-height:1.6;text-decoration:underline;">{{ .ConfirmationURL }}</a>
+                </p>
+                <div style="height:1px;margin:28px 0;background-color:#393447;"></div>
+                <p style="margin:0;color:#a6a0b2;font-size:12px;line-height:1.6;">Если вы не создавали аккаунт в Литере, просто проигнорируйте это письмо.</p>
+              </td>
+            </tr>
+          </table>
+          <p style="margin:18px 0 0;color:#777181;font-size:12px;line-height:1.5;">Литера — истории, которые становятся книгами.</p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

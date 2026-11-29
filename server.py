@@ -14,8 +14,14 @@ from pdf_export import make_book_pdf
 
 
 ROOT = Path(__file__).resolve().parent
-STATIC_FILES = {"index.html", "app.js", "styles.css", "favicon.ico"}
-RATE_LIMITS = {"generate": (10, 3600), "pdf": (10, 3600)}
+STATIC_FILES = {
+    "index.html",
+    "app.js",
+    "styles.css",
+    "favicon.ico",
+    "yandex_02b232350385134c.html",
+}
+RATE_LIMITS = {"generate": (20, 3600), "pdf": (10, 3600)}
 request_history = defaultdict(lambda: deque())
 
 
@@ -244,7 +250,13 @@ class Handler(SimpleHTTPRequestHandler):
             return
         route = "pdf" if self.path == "/api/export/pdf" else "generate"
         if is_rate_limited(self, route):
-            self.send_json(429, {"error": "Превышен лимит запросов. Повторите попытку позже."})
+            message = (
+                "Лимит Литеры: максимум 20 запросов генерации в час с одного адреса. "
+                "Каждая глава считается отдельным запросом."
+                if route == "generate"
+                else "Лимит Литеры: максимум 10 экспортов PDF в час с одного адреса."
+            )
+            self.send_json(429, {"error": message})
             return
         try:
             payload = self.read_json(1_000_000 if self.path == "/api/export/pdf" else 64_000)

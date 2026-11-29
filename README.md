@@ -21,9 +21,10 @@ Litera turns an idea into an edited chapter plan and a downloadable A4 PDF. It u
 2. Set `GIGACHAT_API_KEY` and, for cloud storage, `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 3. Run `python server.py` and open `http://127.0.0.1:8000`.
 4. Apply `supabase.sql` in the Supabase SQL Editor.
-5. Enable Email/Password authentication and email confirmation for a public deployment.
+5. Enable Email/Password authentication and email confirmation for a public deployment. Add the site origin to the allowed redirect URLs; password reset links return to that origin.
+6. To brand signup emails, open **Authentication → Email Templates → Confirm signup**, set the subject to `Подтвердите адрес — Литера`, and paste `docs/email-templates/signup-confirmation.html` into the message body.
 
-Deploying is free only for a demo tier. Render Free sleeps after inactivity, while Supabase Free has database, bandwidth and project-lifetime limits. Never commit `.env`, API keys or `service_role` credentials.
+The app allows 20 generation requests per IP address per hour (each outline/chapter request counts) and 10 PDF exports per IP per hour. Provider quotas are separate. Deploying is free only for a demo tier. Render Free sleeps after inactivity, while Supabase Free has database, bandwidth and project-lifetime limits. Never commit `.env`, API keys or `service_role` credentials.
 
 ## Быстрый старт / Quick start
 
@@ -73,9 +74,10 @@ GIGACHAT_MODEL=GigaChat-3-Ultra
 
 1. Создайте бесплатный проект Supabase.
 2. В **SQL Editor** выполните содержимое `supabase.sql`. Таблица хранит книгу как JSONB; SQL также выдаёт роли `authenticated` права на операции с таблицей, а RLS-политики разрешают пользователю читать и изменять только его строки.
-3. В настройках Auth включите Email/Password. Для личного теста можно отключить подтверждение email; для публичного сайта настройте подтверждение и URL редиректа.
+3. В настройках Auth включите Email/Password. Для личного теста можно отключить подтверждение email; для публичного сайта добавьте origin сайта в разрешённые Redirect URLs (он нужен в том числе для сброса пароля).
 4. Возьмите **Project URL** и **publishable/anon key**. Не используйте `service_role` key.
 5. Заполните `SUPABASE_URL` и `SUPABASE_ANON_KEY` в `.env`. Перезапустите сервер, затем зарегистрируйтесь через экран входа.
+6. Чтобы оформить письмо подтверждения, откройте **Authentication → Email Templates → Confirm signup**, задайте тему `Подтвердите адрес — Литера` и вставьте содержимое `docs/email-templates/signup-confirmation.html` в тело письма. Шаблон использует стандартную переменную Supabase `{{ .ConfirmationURL }}`.
 
 Когда Supabase сконфигурирован, нужен вход в аккаунт. Книги сохраняются в таблице Supabase; браузерный `localStorage` используется только как локальный кеш. Бэкенд проверяет Supabase-сессию перед генерацией и экспортом PDF.
 
@@ -93,7 +95,7 @@ GIGACHAT_MODEL=GigaChat-3-Ultra
 2. Создайте проект Supabase и выполните шаги раздела выше.
 3. В Render выберите **New → Blueprint**, подключите репозиторий и подтвердите создание сервиса.
 4. В настройках Render добавьте секретные Environment Variables: `GIGACHAT_API_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`. Остальные значения GigaChat уже заданы в `render.yaml`. Для OpenRouter вместо GigaChat задайте `LLM_PROVIDER=OPENROUTER`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`.
-5. После деплоя откройте выданный Render URL. Добавьте URL сайта в разрешённые URL и Redirect URLs в настройках Supabase Auth.
+5. После деплоя откройте выданный Render URL. Добавьте URL сайта в разрешённые URL и Redirect URLs в настройках Supabase Auth. Для подтверждения сайта в Яндекс.Вебмастере откройте `https://<адрес-сайта>/yandex_02b232350385134c.html`, затем подтвердите проверку в панели.
 
 Render Free засыпает при простое, поэтому первый запрос после паузы может ждать запуска сервиса. Бесплатный тариф и доступность Render из России не гарантируются; если он недоступен из вашей сети, потребуется другой хостинг. Supabase Free тоже имеет лимиты и может приостанавливать неактивные проекты. Для нескольких пользователей защита от превышения расходов, лимиты генерации и резервное копирование потребуют отдельной настройки.
 
@@ -102,4 +104,5 @@ Render Free засыпает при простое, поэтому первый 
 - Это персональный MVP, не коммерческий multi-tenant продукт с очередями и гарантиями доступности.
 - Ключи GigaChat/OpenRouter действуют от имени владельца сервера. Если сайт публичный, оставьте Supabase Auth включённым; не убирайте проверку сессии из API.
 - Генерация длинного романа состоит из отдельных запросов и зависит от контекста и лимитов выбранной модели.
+- Лимит сервиса — 20 запросов генерации и 10 экспортов PDF в час с одного IP; квоты GigaChat/OpenRouter действуют отдельно.
 - Бесплатные условия провайдеров и хостинга меняются. Проверяйте текущие тарифы перед публикацией.
