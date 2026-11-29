@@ -1,9 +1,23 @@
-# Litera / Литера
+<p align="center">
+  <img src="assets/visuals/hero-library.jpg" alt="Литера — ваша личная книжная мастерская" width="100%">
+</p>
 
-**RU:** Веб-мастерская: идея → план глав → рукопись → серверный PDF с обложкой.
-**EN:** A book creation web app: idea → chapter plan → manuscript → server-rendered PDF cover and layout.
+<h1 align="center">Литера · Litera</h1>
 
-![Litera interface](docs/litera-preview.gif)
+<p align="center">
+  <strong>От первой идеи — к книге, которую можно сохранить.</strong><br>
+  Веб-мастерская: идея → план глав → рукопись → PDF с обложкой и вёрсткой.
+</p>
+
+<p align="center">
+  <a href="https://litera-book-maker-9hsm.onrender.com/"><strong>Открыть Литеру ↗</strong></a>
+  &nbsp;·&nbsp;
+  Русский и английский &nbsp;·&nbsp; GigaChat и OpenRouter
+</p>
+
+<p align="center">
+  <img src="docs/litera-preview.gif" alt="Анимационный обзор интерфейса Литеры" width="820">
+</p>
 
 ## Возможности / Features
 
@@ -13,6 +27,21 @@
 - Фотографии-настроения для жанров, кинематографическая главная и мягкие анимации
 - Серверный A4 PDF с оглавлением и локальным шрифтом
 - Русский и английский интерфейс генерации
+
+## Выберите настроение / Find your story's mood
+
+<table>
+  <tr>
+    <td align="center"><img src="assets/visuals/genre-romance.jpg" alt="Романтика — цветы в мягком свете" width="220"><br><strong>Романтика</strong></td>
+    <td align="center"><img src="assets/visuals/genre-fantasy.jpg" alt="Фэнтези — загадочный замок" width="220"><br><strong>Фэнтези</strong></td>
+    <td align="center"><img src="assets/visuals/genre-horror.jpg" alt="Мистика — тёмный лес" width="220"><br><strong>Мистика</strong></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/visuals/genre-detective.jpg" alt="Детектив — атмосферная библиотека" width="220"><br><strong>Детектив</strong></td>
+    <td align="center"><img src="assets/visuals/genre-adventure.jpg" alt="Приключения — горный пейзаж" width="220"><br><strong>Приключения</strong></td>
+    <td align="center"><img src="assets/visuals/genre-drama.jpg" alt="Драма — вечернее море" width="220"><br><strong>Драма</strong></td>
+  </tr>
+</table>
 
 ## English
 
