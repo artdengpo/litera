@@ -21,6 +21,8 @@ STATIC_FILES = {
     "favicon.ico",
     "yandex_02b232350385134c.html",
     "assets/visuals/hero-library.jpg",
+    "assets/visuals/litera-mark.svg",
+    "assets/visuals/litera-mark.png",
     "assets/visuals/genre-romance.jpg",
     "assets/visuals/genre-fantasy.jpg",
     "assets/visuals/genre-horror.jpg",

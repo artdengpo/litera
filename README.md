@@ -2,7 +2,7 @@
   <img src="assets/visuals/hero-library.jpg" alt="Литера — ваша личная книжная мастерская" width="100%">
 </p>
 
-<h1 align="center">Литера · Litera</h1>
+<h1 align="center"><img src="assets/visuals/litera-mark.svg" alt="" width="42" align="absmiddle"> Литера · Litera</h1>
 
 <p align="center">
   <strong>От первой идеи — к книге, которую можно сохранить.</strong><br>

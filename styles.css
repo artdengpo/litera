@@ -26,7 +26,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .app-shell { min-height: 100vh; }
 .sidebar { position: fixed; inset: 0 auto 0 0; width: 244px; padding: 27px 18px 20px; background: rgba(6, 8, 13, .96); border-right: 1px solid #252a36; display: flex; flex-direction: column; z-index: 3; }
 .brand { display: flex; align-items: center; gap: 11px; padding: 0 10px 49px; color: var(--text); text-decoration: none; }
-.brand-mark { width: 31px; height: 35px; display: grid; place-items: center; border: 1px solid var(--accent); border-radius: 4px 8px 8px 4px; color: var(--accent); font-family: var(--serif); font-size: 22px; }
+.brand-mark { width: 35px; height: 35px; display: block; object-fit: cover; border-radius: 8px; }
 .brand-name { font-family: var(--serif); letter-spacing: .03em; font-size: 22px; }
 .brand-period { color: var(--accent); }
 .side-label, .eyebrow { color: #a68d67; font-size: 10px; font-weight: 700; letter-spacing: .17em; }
