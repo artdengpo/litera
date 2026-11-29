@@ -140,7 +140,12 @@
 
         <div class="library-toolbar">
           <div><h2>Мои проекты</h2><span class="project-count" id="project-count">0 книг</span></div>
-          <button class="button button-secondary" id="empty-create" type="button">＋ Новая книга</button>
+          <div class="library-toolbar-actions">
+            <button class="button button-secondary" id="export-backup" type="button">Экспорт библиотеки</button>
+            <button class="button button-secondary" id="import-backup" type="button">Импорт копии</button>
+            <input id="backup-file" type="file" accept="application/json,.json" hidden>
+            <button class="button button-primary" id="empty-create" type="button">＋ Новая книга</button>
+          </div>
         </div>
         <div class="library-controls" id="library-controls" hidden>
           <label class="library-search">
@@ -211,6 +216,12 @@
           <textarea id="book-idea" name="idea" rows="5" required maxlength="5000" placeholder="Опишите, что хотите увидеть: герои, событие, настроение, чем всё должно закончиться…"></textarea>
           <div class="field-hint">Не нужно писать идеально — это отправная точка.</div>
 
+          <label class="field-label" for="book-format">Формат истории</label>
+          <select id="book-format" name="format">
+            <option value="novel">Роман</option>
+            <option value="short_story">Рассказ</option>
+          </select>
+
           <div class="field-row">
             <div class="field-group">
               <label class="field-label" for="book-genre">Жанр</label>
@@ -226,19 +237,28 @@
           </div>
           <div class="field-row">
             <div class="field-group">
-              <label class="field-label" for="book-chapters">Количество глав</label>
+              <label class="field-label" for="book-chapters" id="book-chapters-label">Количество глав</label>
               <select id="book-chapters" name="chapters"><option value="4">4 — короткая история</option><option value="6" selected>6 — повесть</option><option value="8">8 — длинная повесть</option><option value="10">10 — роман</option><option value="12">12 — большой роман</option><option value="16">16 — очень длинная история</option></select>
             </div>
             <div class="field-group">
-              <label class="field-label" for="book-words">Ориентир по объёму</label>
+              <label class="field-label" for="book-words" id="book-words-label">Ориентир по объёму</label>
               <select id="book-words" name="words"><option value="10000">Около 10 000 слов</option><option value="20000" selected>Около 20 000 слов</option><option value="30000">Около 30 000 слов</option><option value="50000">Около 50 000 слов</option></select>
             </div>
           </div>
           <label class="field-label" for="book-details">Персонажи и важные детали <span class="optional">(необязательно)</span></label>
           <textarea id="book-details" name="details" rows="3" maxlength="3000" placeholder="Имена, характеры, место действия, обязательные сцены или финал"></textarea>
+          <details class="creative-tools">
+            <summary>Инструменты автора <span>персонажи и мир</span></summary>
+            <div class="creative-tools-body">
+              <label class="field-label" for="book-characters">Карточки персонажей <span class="optional">(необязательно)</span></label>
+              <textarea id="book-characters" name="characters" rows="3" maxlength="4000" placeholder="Имя — цель — характер — важная связь с другими героями"></textarea>
+              <label class="field-label" for="book-world">Заметки о мире <span class="optional">(необязательно)</span></label>
+              <textarea id="book-world" name="worldNotes" rows="3" maxlength="3000" placeholder="Место и время действия, правила мира, важные ограничения"></textarea>
+            </div>
+          </details>
           <div class="form-actions">
             <span class="privacy-note">✦ Черновик сохраняется в вашей библиотеке</span>
-            <button class="button button-primary" type="submit">Составить план <span>→</span></button>
+            <button class="button button-primary" id="create-project-submit" type="submit">Составить план <span>→</span></button>
           </div>
           </form>
         </div>
@@ -249,6 +269,16 @@
           <button class="back-link" id="book-back" type="button">← Мои книги</button>
           <div class="book-title-row"><div><p class="eyebrow" id="book-meta">ЧЕРНОВИК</p><h1 id="book-heading"></h1></div><button class="button button-secondary" id="delete-book" type="button">Удалить книгу</button></div>
           <p class="book-idea" id="book-idea-preview"></p>
+          <details class="creative-tools book-notes">
+            <summary>Библия истории <span>персонажи и устройство мира</span></summary>
+            <div class="creative-tools-body">
+              <label class="field-label" for="book-characters-edit">Карточки персонажей</label>
+              <textarea id="book-characters-edit" rows="3" maxlength="4000" placeholder="Имя — цель — характер — важная связь"></textarea>
+              <label class="field-label" for="book-world-edit">Заметки о мире</label>
+              <textarea id="book-world-edit" rows="3" maxlength="3000" placeholder="Место и время действия, правила мира, ограничения"></textarea>
+              <small id="book-notes-status" class="notes-save-status">Эти заметки учитываются при генерации плана и глав.</small>
+            </div>
+          </details>
           <div class="book-progress"><span id="book-progress-label">0 глав готовы</span><div class="progress-track"><span id="book-progress-bar"></span></div><span id="book-word-count">0 слов</span></div>
         </div>
         <div class="book-actions">
@@ -291,6 +321,16 @@
           <div class="editor-panel">
             <textarea class="chapter-editor" id="chapter-text" aria-label="Текст главы" placeholder="Текст главы появится здесь — его можно сразу редактировать."></textarea>
             <div class="editor-footer"><span id="save-status">Изменения сохраняются автоматически</span><button class="button button-primary" id="save-chapter" type="button">Сохранить главу</button></div>
+            <section class="version-tools" aria-label="Версии главы">
+              <div><strong>История версий</strong><small>Снимок создаётся перед перегенерацией</small></div>
+              <div class="version-actions">
+                <select id="chapter-version-select" aria-label="Сохранённые версии главы">
+                  <option value="">Пока нет сохранённых версий</option>
+                </select>
+                <button class="button button-secondary button-small" id="save-version" type="button">Сохранить снимок</button>
+                <button class="button button-secondary button-small" id="restore-version" type="button" disabled>Восстановить</button>
+              </div>
+            </section>
           </div>
           <aside class="chapter-brief"><p class="eyebrow">ЗАДАЧА ГЛАВЫ</p><p id="editor-summary"></p><div class="brief-divider"></div><p class="eyebrow">ЗАМЕТКА</p><textarea id="chapter-note" rows="4" placeholder="Что важно помнить в этой главе?"></textarea></aside>
         </div>

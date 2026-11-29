@@ -143,6 +143,8 @@ function renderLibrary() {
     const words = chapters.reduce((sum, chapter) => sum + wordCount(chapter?.text || ""), 0);
     const completed = completedChapterCount(book);
     const progress = chapters.length ? Math.round((completed / chapters.length) * 100) : 0;
+    const format = book.format === "short_story" ? "short_story" : "novel";
+    const formatLabel = format === "short_story" ? "Рассказ" : "Роман";
     const card = document.createElement("button");
     card.type = "button";
     const genreClass = {
@@ -155,7 +157,9 @@ function renderLibrary() {
     }[book.genre] || "genre-other";
     card.className = `book-card ${genreClass}`;
     const coverImage = genreImages[book.genre] || "/assets/visuals/hero-library.jpg";
-    card.innerHTML = `<img class="book-card-image" src="${coverImage}" alt="" loading="lazy"><span class="book-card-shade"></span><span class="card-genre">${escapeHtml(book.genre)} · ${book.language === "en" ? "English" : "Русский"}</span><h3>${escapeHtml(book.title)}</h3><span class="card-meta">${completed} из ${chapters.length} глав · ${words.toLocaleString("ru-RU")} слов</span><span class="card-progress"><span>${progress}% написано</span><span class="card-progress-track" aria-hidden="true"><span style="width:${progress}%"></span></span></span><span class="book-card-open" aria-hidden="true">Открыть <b>↗</b></span>`;
+    const sectionName = format === "short_story" ? "частей" : "глав";
+    const volumeLabel = `${words.toLocaleString("ru-RU")} слов`;
+    card.innerHTML = `<img class="book-card-image" src="${coverImage}" alt="" loading="lazy"><span class="book-card-shade"></span><span class="card-genre">${escapeHtml(formatLabel)} · ${escapeHtml(book.genre)} · ${book.language === "en" ? "English" : "Русский"}</span><h3>${escapeHtml(book.title)}</h3><span class="card-meta">${completed} из ${chapters.length} ${sectionName} · ${volumeLabel}</span><span class="card-progress"><span>${progress}% готово</span><span class="card-progress-track" aria-hidden="true"><span style="width:${progress}%"></span></span></span><span class="book-card-open" aria-hidden="true">Открыть <b>↗</b></span>`;
     card.addEventListener("click", () => openBook(book.id));
     grid.append(card);
   }
@@ -165,10 +169,52 @@ function wordCount(text) {
   return (text.trim().match(/\S+/g) || []).length;
 }
 
+const FORMAT_DETAILS = {
+  novel: {
+    chapterLabel: "Количество глав",
+    chapterOptions: [["4", "4 — короткая история"], ["6", "6 — повесть"], ["8", "8 — длинная повесть"], ["10", "10 — роман"], ["12", "12 — большой роман"], ["16", "16 — очень длинная история"]],
+    lengthLabel: "Ориентир по объёму",
+    lengthOptions: [["10000", "Около 10 000 слов"], ["20000", "Около 20 000 слов"], ["30000", "Около 30 000 слов"], ["50000", "Около 50 000 слов"]]
+  },
+  short_story: {
+    chapterLabel: "Частей рассказа",
+    chapterOptions: [["3", "3 — короткий рассказ"], ["4", "4 — рассказ с поворотом"]],
+    lengthLabel: "Объём рассказа",
+    lengthOptions: [["3000", "Около 3 000 слов"], ["5000", "Около 5 000 слов"], ["7000", "Около 7 000 слов"], ["10000", "Около 10 000 слов"]]
+  }
+};
+
+function configureCreationFormat(format) {
+  const selectedFormat = FORMAT_DETAILS[format] ? format : "novel";
+  const config = FORMAT_DETAILS[selectedFormat];
+  const select = (element, options, selected) => {
+    element.replaceChildren(...options.map(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      return option;
+    }));
+    if (selected) element.value = selected;
+  };
+  $("#book-format").value = selectedFormat;
+  $("#book-chapters-label").textContent = config.chapterLabel;
+  select($("#book-chapters"), config.chapterOptions, selectedFormat === "novel" ? "6" : "3");
+  $("#book-words-label").textContent = config.lengthLabel;
+  select($("#book-words"), config.lengthOptions, selectedFormat === "novel" ? "20000" : "5000");
+}
+
 function makeOutline(book) {
-  const names = book.language === "en"
-    ? ["A chance encounter", "The first complication", "A secret comes to light", "An unexpected choice", "The turning point", "A new beginning"]
-    : ["Случайная встреча", "Первое осложнение", "Тайна становится явной", "Неожиданный выбор", "Переломный момент", "Новое начало"];
+  const outlineNames = {
+    novel: {
+      en: ["A chance encounter", "The first complication", "A secret comes to light", "An unexpected choice", "The turning point", "A new beginning"],
+      ru: ["Случайная встреча", "Первое осложнение", "Тайна становится явной", "Неожиданный выбор", "Переломный момент", "Новое начало"]
+    },
+    short_story: {
+      en: ["The opening", "The turning point", "The resolution", "After the choice"],
+      ru: ["Завязка", "Поворот", "Развязка", "Последний штрих"]
+    }
+  };
+  const names = (outlineNames[book.format] || outlineNames.novel)[book.language === "en" ? "en" : "ru"];
   const total = book.chapterCount;
   return Array.from({ length: total }, (_, index) => {
     const progress = (index + 1) / total;
@@ -191,8 +237,12 @@ function createBook(form) {
   const data = new FormData(form);
   const idea = String(data.get("idea") || "").trim();
   if (!idea) return showToast("Опишите идею книги, чтобы продолжить.", true);
+  const format = FORMAT_DETAILS[String(data.get("format"))] ? String(data.get("format")) : "novel";
   const chapterCount = Number(data.get("chapters"));
   const targetWords = Number(data.get("words"));
+  if (!Number.isInteger(chapterCount) || chapterCount < 2 || !Number.isInteger(targetWords) || targetWords < 1) {
+    return showToast("Проверьте количество глав и желаемый объём.", true);
+  }
   if (targetWords / chapterCount > 3500) {
     return showToast("Для такого объёма добавьте главы: одна глава ограничена примерно 3 500 словами.", true);
   }
@@ -201,8 +251,11 @@ function createBook(form) {
     id: uid(),
     title,
     author: String(data.get("author") || "").trim() || "Автор",
+    format,
     idea,
     details: String(data.get("details") || "").trim(),
+    characters: String(data.get("characters") || "").trim(),
+    worldNotes: String(data.get("worldNotes") || "").trim(),
     genre: String(data.get("genre")),
     language: String(data.get("language")),
     chapterCount,
@@ -263,8 +316,11 @@ async function apiGenerate(kind, book, chapter) {
     : [];
   const compactBook = {
     title: book.title,
+    format: book.format === "short_story" ? "short_story" : "novel",
     idea: book.idea,
     details: book.details,
+    characters: book.characters,
+    worldNotes: book.worldNotes,
     genre: book.genre,
     language: book.language,
     chapterCount: book.chapterCount,
@@ -321,13 +377,18 @@ function openBook(id) {
 function renderBook() {
   const book = getActiveBook();
   if (!book) return;
+  const format = book.format === "short_story" ? "short_story" : "novel";
+  const formatName = format === "short_story" ? "РАССКАЗ" : "РОМАН";
+  const sectionName = format === "short_story" ? "частей" : "глав";
   $("#book-heading").textContent = book.title;
   $("#book-heading").setAttribute("title", `Автор: ${book.author || "Автор"}`);
-  $("#book-meta").textContent = `${book.genre.toUpperCase()} · ${book.language === "en" ? "ENGLISH" : "РУССКИЙ"} · ${book.planApproved ? "ПЛАН УТВЕРЖДЁН" : "ЧЕРНОВИК ПЛАНА"}`;
+  $("#book-meta").textContent = `${formatName} · ${String(book.genre || "Другое").toUpperCase()} · ${book.language === "en" ? "ENGLISH" : "РУССКИЙ"} · ${book.planApproved ? "ПЛАН УТВЕРЖДЁН" : "ЧЕРНОВИК ПЛАНА"}`;
   $("#book-idea-preview").textContent = book.idea;
+  $("#book-characters-edit").value = book.characters || "";
+  $("#book-world-edit").value = book.worldNotes || "";
   const done = book.chapters.filter((chapter) => chapter.text?.trim()).length;
   const words = book.chapters.reduce((sum, chapter) => sum + wordCount(chapter.text || ""), 0);
-  $("#book-progress-label").textContent = `${done} из ${book.chapters.length} глав готовы`;
+  $("#book-progress-label").textContent = `${done} из ${book.chapters.length} ${sectionName} готовы`;
   $("#book-word-count").textContent = `${words.toLocaleString("ru-RU")} слов`;
   $("#book-progress-bar").style.width = `${book.chapters.length ? done / book.chapters.length * 100 : 0}%`;
   $("#chapter-list").innerHTML = "";
@@ -340,18 +401,82 @@ function renderBook() {
   });
 }
 
+function saveBookNotes() {
+  const book = getActiveBook();
+  if (!book) return;
+  book.characters = $("#book-characters-edit").value;
+  book.worldNotes = $("#book-world-edit").value;
+  book.updatedAt = Date.now();
+  persist();
+  $("#book-notes-status").textContent = "Заметки сохранены автоматически и учитываются при генерации.";
+}
+
 function openEditor(chapterId) {
   activeChapterId = chapterId;
   const book = getActiveBook();
   const chapter = book?.chapters.find((item) => item.id === chapterId);
   if (!chapter) return;
-  $("#editor-chapter-label").textContent = `ГЛАВА ${book.chapters.indexOf(chapter) + 1} ИЗ ${book.chapters.length}`;
+  const sectionName = book.format === "short_story" ? "ЧАСТЬ" : "ГЛАВА";
+  $("#editor-chapter-label").textContent = `${sectionName} ${book.chapters.indexOf(chapter) + 1} ИЗ ${book.chapters.length}`;
   $("#editor-title").value = chapter.title;
   $("#chapter-text").value = chapter.text;
   $("#chapter-note").value = chapter.note || "";
   $("#editor-summary").textContent = chapter.summary || "Пока нет описания главы.";
+  $("#chapter-text").placeholder = "Текст истории появится здесь — его можно сразу редактировать.";
+  renderChapterVersions(chapter);
   updateEditorCount();
   setView("editor");
+}
+
+function renderChapterVersions(chapter) {
+  const select = $("#chapter-version-select");
+  select.replaceChildren();
+  const versions = Array.isArray(chapter.versions) ? chapter.versions : [];
+  if (!versions.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "Пока нет сохранённых версий";
+    select.append(option);
+  } else {
+    for (const version of [...versions].reverse()) {
+      const option = document.createElement("option");
+      option.value = version.id;
+      option.textContent = `${new Date(version.createdAt).toLocaleString("ru-RU")} · ${version.label}`;
+      select.append(option);
+    }
+  }
+  $("#restore-version").disabled = !versions.length;
+}
+
+function saveChapterVersion(chapter, label) {
+  const text = chapter.text || "";
+  if (!text.trim()) return false;
+  chapter.versions = Array.isArray(chapter.versions) ? chapter.versions : [];
+  const latest = chapter.versions[chapter.versions.length - 1];
+  if (latest?.text === text && latest?.title === chapter.title) return false;
+  chapter.versions.push({
+    id: uid(),
+    title: chapter.title || "Без названия",
+    text,
+    label,
+    createdAt: Date.now()
+  });
+  chapter.versions = chapter.versions.slice(-5);
+  return true;
+}
+
+function restoreChapterVersion() {
+  const book = getActiveBook();
+  const chapter = book?.chapters.find((item) => item.id === activeChapterId);
+  const version = chapter?.versions?.find((item) => item.id === $("#chapter-version-select").value);
+  if (!chapter || !version) return showToast("Выберите сохранённую версию главы.", true);
+  if (!window.confirm("Восстановить эту версию? Текущий текст будет заменён.")) return;
+  saveChapterVersion(chapter, "Перед восстановлением");
+  $("#editor-title").value = version.title;
+  $("#chapter-text").value = version.text;
+  saveChapter(false);
+  renderChapterVersions(chapter);
+  showToast("Сохранённая версия восстановлена.");
 }
 
 function saveChapter(showMessage = true) {
@@ -416,6 +541,10 @@ async function writeChapter() {
   if (!book || !chapter) return;
   const button = $("#regenerate-chapter");
   if (chapter.text.trim() && !window.confirm("Заменить текущий текст главы новой версией? Сначала сохраните копию, если она нужна.")) return;
+  if (saveChapterVersion(chapter, "Перед перегенерацией")) {
+    persist();
+    renderChapterVersions(chapter);
+  }
   button.disabled = true;
   button.textContent = "Пишем главу…";
   $("#chapter-text").setAttribute("aria-busy", "true");
@@ -442,8 +571,127 @@ async function writeChapter() {
 function downloadText() {
   const book = getActiveBook();
   if (!book) return;
-  const contents = book.chapters.map((chapter, index) => `Глава ${index + 1}. ${chapter.title}\n\n${chapter.text || "[Глава ещё не написана]"}`).join("\n\n");
+  const sectionName = book.format === "short_story" ? "Часть" : "Глава";
+  const contents = book.chapters.map((chapter, index) => `${sectionName} ${index + 1}. ${chapter.title}\n\n${chapter.text || "[Глава ещё не написана]"}`).join("\n\n");
   downloadBlob(`${book.title}\n\n${book.idea}\n\n${contents}`, `${safeFilename(book.title)}.txt`, "text/plain;charset=utf-8");
+}
+
+function exportBackup() {
+  const backup = {
+    app: "Litera",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    books
+  };
+  downloadBlob(JSON.stringify(backup, null, 2), "litera-backup.json", "application/json;charset=utf-8");
+  showToast("Скачан JSON без шифрования — храните файл в надёжном месте.");
+}
+
+function normalizeImportedBook(book) {
+  if (!book || typeof book !== "object" || Array.isArray(book)) throw new Error("В резервной копии найдена некорректная книга.");
+  const text = (value, limit, field, fallback = "") => {
+    if (value === undefined || value === null) return fallback;
+    if (typeof value !== "string" || value.length > limit) throw new Error(`Некорректное поле «${field}» в резервной копии.`);
+    return value;
+  };
+  const id = text(book.id, 120, "id");
+  const title = text(book.title, 100, "title");
+  const format = book.format || "novel";
+  const timestamp = (value) => {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 && number < 8.64e15 ? number : Date.now();
+  };
+  if (!id.trim() || !title.trim() || !["novel", "short_story"].includes(format)) throw new Error("В резервной копии есть книга с неподдерживаемым форматом или без названия.");
+  if (!Array.isArray(book.chapters) || book.chapters.length > 16) throw new Error(`В книге «${title}» должно быть не более 16 глав.`);
+  const chapters = book.chapters.map((chapter) => {
+    if (!chapter || typeof chapter !== "object" || Array.isArray(chapter)) throw new Error(`В книге «${title}» найдена некорректная глава.`);
+    const versions = Array.isArray(chapter.versions) ? chapter.versions : [];
+    if (versions.length > 5) throw new Error(`В главе книги «${title}» слишком много версий.`);
+    return {
+      id: text(chapter.id, 120, "chapter.id") || uid(),
+      title: text(chapter.title, 120, "chapter.title", "Без названия"),
+      summary: text(chapter.summary, 1200, "chapter.summary"),
+      text: text(chapter.text, 200000, "chapter.text"),
+      note: text(chapter.note, 2000, "chapter.note"),
+      updatedAt: timestamp(chapter.updatedAt),
+      versions: versions.map((version) => ({
+        id: text(version?.id, 120, "version.id") || uid(),
+        title: text(version?.title, 120, "version.title", "Без названия"),
+        text: text(version?.text, 200000, "version.text"),
+        label: text(version?.label, 80, "version.label", "Снимок"),
+        createdAt: timestamp(version?.createdAt)
+      }))
+    };
+  });
+  const chapterCount = Number(book.chapterCount);
+  const targetWords = Number(book.targetWords);
+  if (!Number.isInteger(chapterCount) || chapterCount < 2 || chapterCount > 16 ||
+      !Number.isInteger(targetWords) || targetWords < 1 || targetWords > 100000) {
+    throw new Error(`Некорректный объём книги «${title}».`);
+  }
+  return {
+    id,
+    title,
+    author: text(book.author, 120, "author", "Автор"),
+    format,
+    idea: text(book.idea, 5000, "idea"),
+    details: text(book.details, 3000, "details"),
+    characters: text(book.characters, 4000, "characters"),
+    worldNotes: text(book.worldNotes, 3000, "worldNotes"),
+    genre: text(book.genre, 80, "genre", "Другое"),
+    language: ["ru", "en"].includes(book.language) ? book.language : "ru",
+    chapterCount,
+    targetWords,
+    chapters,
+    planApproved: Boolean(book.planApproved),
+    planEdited: Boolean(book.planEdited),
+    createdAt: timestamp(book.createdAt),
+    updatedAt: timestamp(book.updatedAt)
+  };
+}
+
+async function importBackup(file) {
+  if (!file) return;
+  if (file.size > 5_000_000) {
+    showToast("Файл резервной копии больше 5 МБ.", true);
+    return;
+  }
+  try {
+    const backup = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+    if (backup?.app !== "Litera" || backup.version !== 1 || !Array.isArray(backup.books) || backup.books.length > 200) {
+      throw new Error("Формат резервной копии не поддерживается.");
+    }
+    const importedBooks = backup.books.map(normalizeImportedBook);
+    if (!window.confirm(`Импортировать ${importedBooks.length} книг? Книги с совпадающими ID будут заменены.`)) return;
+    const byId = new Map(books.map((book) => [book.id, book]));
+    for (const book of importedBooks) byId.set(book.id, book);
+    const nextBooks = [...byId.values()];
+    clearTimeout(cloudSaveTimer);
+    if (cloudClient && cloudSession && cloudUserId && importedBooks.length) {
+      const rows = nextBooks.map((book) => ({
+        id: book.id,
+        owner: cloudUserId,
+        book,
+        updated_at: new Date(book.updatedAt || Date.now()).toISOString()
+      }));
+      const { error } = await cloudClient.from("books").upsert(rows);
+      if (error) throw new Error(`Не удалось импортировать книги в Supabase: ${error.message}`);
+    }
+    books = nextBooks;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(books));
+    } catch (error) {
+      renderLibrary();
+      showToast(cloudClient
+        ? `Книги импортированы в Supabase, но локальный кеш не сохранился: ${error.message}`
+        : "Импорт не сохранён: в браузере закончилось место.", true);
+      return;
+    }
+    renderLibrary();
+    showToast(`Импортировано книг: ${importedBooks.length}.`);
+  } catch (error) {
+    showToast(error.message || "Не удалось прочитать резервную копию.", true);
+  }
 }
 
 function safeFilename(name) {
@@ -457,7 +705,7 @@ function downloadBlob(content, filename, type) {
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function downloadPdf() {
@@ -572,6 +820,7 @@ async function deleteCloudBook(bookId) {
 function bindEvents() {
   const showCreate = (genre) => {
     $("#brief-form").reset();
+    configureCreationFormat("novel");
     if (genre) $("#book-genre").value = genre;
     setView("create");
   };
@@ -581,6 +830,7 @@ function bindEvents() {
   $("#empty-create").addEventListener("click", showCreate);
   $("#empty-start").addEventListener("click", showCreate);
   $("#hero-create").addEventListener("click", () => showCreate());
+  $("#book-format").addEventListener("change", (event) => configureCreationFormat(event.target.value));
   document.querySelectorAll(".genre-tile").forEach((tile) => {
     tile.addEventListener("click", () => showCreate(tile.dataset.genre));
   });
@@ -589,10 +839,18 @@ function bindEvents() {
   $("#library-sort").addEventListener("change", renderLibrary);
   $("#back-library").addEventListener("click", () => { renderLibrary(); setView("library"); });
   $("#book-back").addEventListener("click", () => { renderLibrary(); setView("library"); });
+  $("#book-characters-edit").addEventListener("input", saveBookNotes);
+  $("#book-world-edit").addEventListener("input", saveBookNotes);
   $("#plan-back").addEventListener("click", () => { renderBook(); setView("book"); });
   $("#cancel-plan").addEventListener("click", () => { renderBook(); setView("book"); });
   $("#editor-back").addEventListener("click", () => { saveChapter(false); renderBook(); setView("book"); });
   $("#brief-form").addEventListener("submit", (event) => { event.preventDefault(); createBook(event.currentTarget); });
+  $("#export-backup").addEventListener("click", exportBackup);
+  $("#import-backup").addEventListener("click", () => $("#backup-file").click());
+  $("#backup-file").addEventListener("change", (event) => {
+    void importBackup(event.target.files[0]);
+    event.target.value = "";
+  });
   $("#auth-form").addEventListener("submit", (event) => {
     event.preventDefault();
     void signIn($("#auth-email").value.trim(), $("#auth-password").value);
@@ -684,6 +942,17 @@ function bindEvents() {
     void generateOutline(book);
   });
   $("#save-chapter").addEventListener("click", () => saveChapter());
+  $("#save-version").addEventListener("click", () => {
+    saveChapter(false);
+    const book = getActiveBook();
+    const chapter = book?.chapters.find((item) => item.id === activeChapterId);
+    if (!chapter) return;
+    if (!saveChapterVersion(chapter, "Снимок автора")) return showToast("Добавьте текст или сохраните отличающуюся версию главы.", true);
+    persist();
+    renderChapterVersions(chapter);
+    showToast("Снимок главы сохранён.");
+  });
+  $("#restore-version").addEventListener("click", restoreChapterVersion);
   $("#chapter-text").addEventListener("input", () => { updateEditorCount(); saveChapter(false); });
   $("#editor-title").addEventListener("input", () => saveChapter(false));
   $("#chapter-note").addEventListener("input", () => saveChapter(false));

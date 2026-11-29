@@ -1,9 +1,11 @@
+import os
 import threading
 import time
 import unittest
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from unittest.mock import patch
 
 import server
 
@@ -54,6 +56,9 @@ class StaticServingTests(unittest.TestCase):
         with urlopen(f"{self.base_url}/api/config") as response:
             self.assertEqual(response.status, 200)
             self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertIn("Content-Security-Policy", response.headers)
+            self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
+            self.assertEqual(response.headers["X-Frame-Options"], "DENY")
 
     def test_head_requests_respect_static_allowlist(self):
         request = Request(f"{self.base_url}/README.md", method="HEAD")
@@ -103,6 +108,43 @@ class RateLimitTests(unittest.TestCase):
             server.next_rate_limit_cleanup = 0
         server.is_rate_limited(FakeHandler(), "generate")
         self.assertNotIn(old_key, server.request_history)
+
+    def test_untrusted_forwarded_header_is_ignored(self):
+        class FakeHandler:
+            headers = {"X-Forwarded-For": "203.0.113.99"}
+            client_address = ("192.0.2.10", 12345)
+
+        with patch.dict(os.environ, {"TRUST_PROXY": "false"}):
+            self.assertEqual(server.client_ip(FakeHandler()), "192.0.2.10")
+
+    def test_trusted_proxy_uses_last_valid_forwarded_address(self):
+        class FakeHandler:
+            headers = {"X-Forwarded-For": "203.0.113.99, invalid, 198.51.100.20"}
+            client_address = ("192.0.2.10", 12345)
+
+        with patch.dict(os.environ, {"TRUST_PROXY": "true"}):
+            self.assertEqual(server.client_ip(FakeHandler()), "198.51.100.20")
+
+    def test_generation_prompts_support_only_real_book_formats(self):
+        novel = server.prompt_for({"kind": "outline", "book": {"format": "novel", "chapterCount": 6}})
+        story = server.prompt_for({"kind": "outline", "book": {"format": "short_story", "chapterCount": 3}})
+        self.assertIn("Structure a novel arc", novel)
+        self.assertIn("compact short story", story)
+        with self.assertRaisesRegex(ValueError, "Неизвестный формат"):
+            server.prompt_for({"kind": "outline", "book": {"format": "manga"}})
+
+    def test_prompt_includes_character_and_world_notes(self):
+        prompt = server.prompt_for({
+            "kind": "outline",
+            "book": {
+                "format": "novel",
+                "chapterCount": 6,
+                "characters": "Mira wants to find her brother.",
+                "worldNotes": "The city has no electricity."
+            }
+        })
+        self.assertIn("Mira wants to find her brother.", prompt)
+        self.assertIn("The city has no electricity.", prompt)
 
 
 if __name__ == "__main__":

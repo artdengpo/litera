@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import os
 import re
@@ -39,9 +40,13 @@ work_semaphore = BoundedSemaphore(4)
 
 
 def client_ip(handler):
-    forwarded = handler.headers.get("X-Forwarded-For", "")
-    if forwarded:
-        return forwarded.split(",", 1)[0].strip()
+    if os.getenv("TRUST_PROXY", "").strip().lower() in {"1", "true", "yes"}:
+        forwarded = handler.headers.get("X-Forwarded-For", "")
+        for candidate in reversed(forwarded.split(",")):
+            try:
+                return str(ipaddress.ip_address(candidate.strip()))
+            except ValueError:
+                continue
     return handler.client_address[0]
 
 
@@ -88,18 +93,31 @@ def prompt_for(payload):
     book = payload.get("book") or {}
     title = str(book.get("title", "Новая книга"))[:100]
     idea = str(book.get("idea", ""))[:5000]
-    details = str(book.get("details", ""))[:3000]
+    details_parts = [
+        ("General notes", str(book.get("details", ""))[:3000]),
+        ("Character cards", str(book.get("characters", ""))[:4000]),
+        ("World notes", str(book.get("worldNotes", ""))[:3000]),
+    ]
+    details = "\n".join(f"{label}: {value}" for label, value in details_parts if value.strip())
     genre = str(book.get("genre", ""))[:80]
+    format_name = str(book.get("format", "novel")).lower()
+    if format_name not in {"novel", "short_story"}:
+        raise ValueError("Неизвестный формат проекта.")
     language = "English" if book.get("language") == "en" else "Russian"
     count = max(2, min(int(book.get("chapterCount", 6)), 16))
 
     if kind == "outline":
+        format_guidance = {
+            "novel": "Structure a novel arc with escalating stakes, character change, and a satisfying ending.",
+            "short_story": "This is a compact short story: use a focused cast, one central conflict, a meaningful turn, and a concise satisfying ending. Do not inflate the premise into a novel.",
+        }[format_name]
         return (
             "You are a careful book-development editor. Create an original, coherent chapter outline. "
             "Use the user's broad genre and premise, not the style of any named living author. "
             f"Write all values in {language}. Return ONLY valid JSON, no markdown, with this schema: "
             '{"chapters":[{"title":"short chapter title","summary":"2-4 sentence concrete plot summary"}]}. '
-            f"Create exactly {count} chapters. Book title: {title}. Genre: {genre}. "
+            f"Create exactly {count} sections. {format_guidance} "
+            f"Book title: {title}. Genre: {genre}. "
             f"Idea: {idea}. Character and story notes: {details}. "
             "Make each chapter causally advance the story, vary its function, maintain character continuity, "
             "and give the final chapter a satisfying resolution. "
@@ -118,26 +136,45 @@ def prompt_for(payload):
             prior = []
         prior_text = "\n".join(str(item)[:500] for item in prior[:8])
         target = max(500, min(int(book.get("targetWords", 20000)) // count, 3500))
-        return (
-            "Write one original literary-fiction chapter in response to the approved outline. "
-            "Follow the premise and chapter brief. Do not imitate any named author or reproduce existing works. "
-            f"Write in {language}. Aim for about {target} words, but prioritize a complete coherent chapter. "
+        if format_name == "short_story":
+            target = max(250, min(int(book.get("targetWords", 5000)) // count, 2500))
+            writing_guidance = (
+                "Write a concise section of a complete short story. Keep only scenes that advance the central conflict; "
+                "build toward a clear turn and resolution across the whole story. "
+            )
+        else:
+            writing_guidance = "Write one complete literary-fiction chapter in response to the approved outline. "
+        prompt_parts = [
+            writing_guidance,
+            "Follow the premise and chapter brief. Do not imitate any named author or reproduce existing works. ",
+            f"Write in {language}. ",
+        ]
+        if target:
+            prompt_parts.append(f"Aim for about {target} words, but prioritize a complete coherent section. ")
+        prompt_parts.extend([
             "Before writing, silently build a continuity checklist from the premise and earlier summaries: "
-            "character names, exact roster, locations, chronology, injuries, possessions, and prior decisions. "
+            "character names, exact roster, locations, chronology, injuries, possessions, and prior decisions. ",
             "Keep names and ages consistent. Do not introduce a major character who was not established unless "
-            "the chapter plan explicitly requires it. Do not contradict the exact number or roles of the team. "
-            "Use natural literary Russian: avoid English calques, technical-sounding translationese, and "
-            "generic corporate words unless they are organically part of the setting. "
-            "Avoid repeating plot exposition from earlier summaries; vary scene length and action; allow "
-            "characters to disagree or make meaningful choices. "
-            "Make physical details plausible and verify practical objects, transportation, weapons, and "
-            "state institutions in the story. Do not add sensory claims that contradict established traits "
-            "(for example, a known blind character perceiving an ordinary scene as sighted). "
-            "Return only the chapter prose, without a title or commentary. "
-            f"Book title: {title}. Genre: {genre}. Premise: {idea}. Character and world notes: {details}. "
-            f"Earlier chapter summaries:\n{prior_text}\n"
-            f"Current chapter title: {chapter_title}. Chapter plan: {summary}. Author note: {note}."
-        )
+            "the chapter plan explicitly requires it. Do not contradict the exact number or roles of the team. ",
+        ])
+        if format_name in {"novel", "short_story"}:
+            prompt_parts.extend([
+                "Use natural literary Russian: avoid English calques, technical-sounding translationese, and "
+                "generic corporate words unless they are organically part of the setting. "
+                if language == "Russian" else "",
+                "Avoid repeating plot exposition from earlier summaries; vary scene length and action; allow "
+                "characters to disagree or make meaningful choices. ",
+                "Make physical details plausible and verify practical objects, transportation, weapons, and "
+                "state institutions in the story. Do not add sensory claims that contradict established traits "
+                "(for example, a known blind character perceiving an ordinary scene as sighted). ",
+            ])
+        prompt_parts.extend([
+            "Return only the requested section, without a title or commentary. ",
+            f"Book title: {title}. Genre: {genre}. Premise: {idea}. Character and world notes: {details}. ",
+            f"Earlier chapter summaries:\n{prior_text}\n",
+            f"Current section title: {chapter_title}. Section plan: {summary}. Author note: {note}.",
+        ])
+        return "".join(prompt_parts)
     raise ValueError("Неизвестный тип генерации.")
 
 
@@ -178,6 +215,32 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
+        connect_sources = ["'self'"]
+        supabase_url = urlsplit(os.getenv("SUPABASE_URL", "").strip())
+        hostname = supabase_url.hostname
+        if supabase_url.scheme in {"http", "https"} and hostname:
+            host = f"[{hostname}]" if ":" in hostname else hostname
+            try:
+                port = supabase_url.port
+            except ValueError:
+                port = None
+            if port:
+                host += f":{port}"
+            origin = f"{supabase_url.scheme}://{host}"
+            connect_sources.append(origin)
+            connect_sources.append(f"{'wss' if supabase_url.scheme == 'https' else 'ws'}://{host}")
+        policy = (
+            "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
+            "form-action 'self'; img-src 'self' data: blob:; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "script-src 'self' https://cdn.jsdelivr.net; "
+            f"connect-src {' '.join(connect_sources)}"
+        )
+        self.send_header("Content-Security-Policy", policy)
+        if os.getenv("TRUST_PROXY", "").strip().lower() in {"1", "true", "yes"}:
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         path = urlsplit(self.path).path
         if path.startswith("/api/"):
             self.send_header("Cache-Control", "no-store")
@@ -194,9 +257,6 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.end_headers()
         self.wfile.write(body)
 
