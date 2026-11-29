@@ -3,10 +3,11 @@ import os
 import re
 import time
 from collections import defaultdict, deque
+from threading import BoundedSemaphore, Lock
 from urllib.error import HTTPError, URLError
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 from llm import create_provider
@@ -32,6 +33,9 @@ STATIC_FILES = {
 }
 RATE_LIMITS = {"generate": (20, 3600), "pdf": (10, 3600)}
 request_history = defaultdict(lambda: deque())
+request_history_lock = Lock()
+next_rate_limit_cleanup = 0.0
+work_semaphore = BoundedSemaphore(4)
 
 
 def client_ip(handler):
@@ -42,15 +46,29 @@ def client_ip(handler):
 
 
 def is_rate_limited(handler, route):
+    global next_rate_limit_cleanup
     limit, window = RATE_LIMITS[route]
-    now = time.time()
-    history = request_history[(client_ip(handler), route)]
-    while history and now - history[0] > window:
-        history.popleft()
-    if len(history) >= limit:
-        return True
-    history.append(now)
-    return False
+    now = time.monotonic()
+    key = (client_ip(handler), route)
+    with request_history_lock:
+        history = request_history[key]
+        while history and now - history[0] >= window:
+            history.popleft()
+        if len(history) >= limit:
+            limited = True
+        else:
+            history.append(now)
+            limited = False
+
+        if now >= next_rate_limit_cleanup:
+            expired = [
+                ip_route for ip_route, requests in request_history.items()
+                if not requests or now - requests[-1] >= RATE_LIMITS[ip_route[1]][1]
+            ]
+            for ip_route in expired:
+                del request_history[ip_route]
+            next_rate_limit_cleanup = now + 300
+        return limited
 
 
 def load_local_env():
@@ -151,6 +169,8 @@ def parse_outline(text):
 
 
 class Handler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
@@ -158,6 +178,15 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        path = urlsplit(self.path).path
+        if path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-store")
+        elif path.endswith((".jpg", ".png", ".svg", ".ico")):
+            self.send_header("Cache-Control", "public, max-age=3600")
+        elif path.endswith((".js", ".css")):
+            self.send_header("Cache-Control", "public, max-age=300, must-revalidate")
+        else:
+            self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
     def send_json(self, status, data):
@@ -165,7 +194,6 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -209,7 +237,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(401, {"error": "Сессия Supabase недействительна. Войдите снова."})
                 return False
             return True
-        except HTTPError as error:
+        except HTTPError:
             self.send_json(401, {"error": "Сессия Supabase истекла. Войдите снова."})
             return False
         except (URLError, TimeoutError) as error:
@@ -228,7 +256,8 @@ class Handler(SimpleHTTPRequestHandler):
         return provider, configured, message
 
     def do_GET(self):
-        if self.path == "/api/config":
+        path = urlsplit(self.path).path
+        if path == "/api/config":
             provider, configured, error = self.send_provider_error()
             self.send_json(200, {
                 "provider": provider,
@@ -238,18 +267,23 @@ class Handler(SimpleHTTPRequestHandler):
                 "supabaseAnonKey": os.getenv("SUPABASE_ANON_KEY", "").strip(),
             })
             return
-        if self.path == "/api/status":
+        if path == "/api/status":
             provider, configured, error = self.send_provider_error()
             self.send_json(200, {"configured": configured, "provider": provider, "error": error})
             return
-        if self.path in ("", "/"):
-            self.path = "/index.html"
-        else:
-            self.path = self.path.split("?", 1)[0]
+        self.path = "/index.html" if path in ("", "/") else path
         if self.path.lstrip("/") not in STATIC_FILES:
             self.send_error(404)
             return
         super().do_GET()
+
+    def do_HEAD(self):
+        path = urlsplit(self.path).path
+        self.path = "/index.html" if path in ("", "/") else path
+        if self.path.lstrip("/") not in STATIC_FILES:
+            self.send_error(404)
+            return
+        super().do_HEAD()
 
     def do_POST(self):
         if self.path not in ("/api/generate", "/api/export/pdf"):
@@ -258,17 +292,22 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.require_signed_in_user():
             return
         route = "pdf" if self.path == "/api/export/pdf" else "generate"
-        if is_rate_limited(self, route):
-            message = (
-                "Лимит Литеры: максимум 20 запросов генерации в час с одного адреса. "
-                "Каждая глава считается отдельным запросом."
-                if route == "generate"
-                else "Лимит Литеры: максимум 10 экспортов PDF в час с одного адреса."
-            )
-            self.send_json(429, {"error": message})
-            return
+        acquired_work = False
         try:
             payload = self.read_json(1_000_000 if self.path == "/api/export/pdf" else 64_000)
+            if not work_semaphore.acquire(blocking=False):
+                self.send_json(503, {"error": "Сейчас Литера занята. Попробуйте ещё раз через минуту."})
+                return
+            acquired_work = True
+            if is_rate_limited(self, route):
+                message = (
+                    "Лимит Литеры: максимум 20 запросов генерации в час с одного адреса. "
+                    "Каждая глава считается отдельным запросом."
+                    if route == "generate"
+                    else "Лимит Литеры: максимум 10 экспортов PDF в час с одного адреса."
+                )
+                self.send_json(429, {"error": message})
+                return
             if self.path == "/api/export/pdf":
                 book = payload.get("book")
                 if not isinstance(book, dict):
@@ -281,7 +320,6 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_header("Content-Type", "application/pdf")
                 self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{filename}")
                 self.send_header("Content-Length", str(len(pdf)))
-                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(pdf)
             else:
@@ -299,12 +337,17 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as error:
             self.log_error("Unexpected generation error: %s", error)
             self.send_json(500, {"error": "Внутренняя ошибка генерации. Подробности смотрите в окне сервера."})
+        finally:
+            if acquired_work:
+                work_semaphore.release()
 
 
 def main():
     load_local_env()
     host = os.environ.get("HOST", os.environ.get("LITERA_HOST", "127.0.0.1"))
     port = int(os.environ.get("PORT", os.environ.get("LITERA_PORT", "8000")))
+    ThreadingHTTPServer.daemon_threads = True
+    ThreadingHTTPServer.request_queue_size = 64
     server = ThreadingHTTPServer((host, port), Handler)
     print(f"Литера запущена: http://{host}:{port}")
     print("Остановить сервер: Ctrl+C")

@@ -120,11 +120,57 @@
           </div>
         </section>
 
+        <section class="library-insights" id="library-insights" aria-label="Статистика библиотеки" hidden>
+          <div class="insight-card">
+            <span>КНИЖНЫЕ ПРОЕКТЫ</span>
+            <strong id="insight-books">0</strong>
+            <small>идей в библиотеке</small>
+          </div>
+          <div class="insight-card">
+            <span>НАПИСАНО ГЛАВ</span>
+            <strong id="insight-chapters">0 / 0</strong>
+            <small>глав с готовым текстом</small>
+          </div>
+          <div class="insight-card insight-words">
+            <span>СЛОВА В РУКОПИСЯХ</span>
+            <strong id="insight-words">0</strong>
+            <small>ваши истории растут</small>
+          </div>
+        </section>
+
         <div class="library-toolbar">
           <div><h2>Мои проекты</h2><span class="project-count" id="project-count">0 книг</span></div>
           <button class="button button-secondary" id="empty-create" type="button">＋ Новая книга</button>
         </div>
+        <div class="library-controls" id="library-controls" hidden>
+          <label class="library-search">
+            <span class="sr-only">Поиск по библиотеке</span>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4 4"/></svg>
+            <input id="library-search" type="search" placeholder="Найти книгу или жанр" autocomplete="off">
+          </label>
+          <label class="sr-only" for="library-genre">Фильтр по жанру</label>
+          <select id="library-genre" aria-label="Фильтр по жанру">
+            <option value="">Все жанры</option>
+            <option>Романтика</option>
+            <option>Фэнтези</option>
+            <option>Мистика и хоррор</option>
+            <option>Детектив</option>
+            <option>Приключения</option>
+            <option>Драма</option>
+          </select>
+          <label class="sr-only" for="library-sort">Сортировка книг</label>
+          <select id="library-sort" aria-label="Сортировка книг">
+            <option value="updated">Сначала изменённые</option>
+            <option value="title">По названию</option>
+            <option value="progress">По готовности</option>
+          </select>
+        </div>
         <div class="book-grid" id="book-grid"></div>
+        <div class="library-no-results" id="library-no-results" hidden>
+          <span aria-hidden="true">⌕</span>
+          <p>В библиотеке ничего не найдено</p>
+          <small>Попробуйте изменить запрос или фильтр.</small>
+        </div>
         <div class="empty-state" id="empty-state">
           <div class="empty-icon">✧</div>
           <h3>Здесь пока тихо</h3>

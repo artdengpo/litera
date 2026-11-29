@@ -87,11 +87,31 @@ function getActiveBook() {
   return books.find((book) => book.id === activeBookId);
 }
 
+function chaptersFor(book) {
+  return Array.isArray(book?.chapters) ? book.chapters : [];
+}
+
+function completedChapterCount(book) {
+  return chaptersFor(book).filter((chapter) => typeof chapter?.text === "string" && chapter.text.trim()).length;
+}
+
 function renderLibrary() {
   const grid = $("#book-grid");
   grid.innerHTML = "";
   $("#project-count").textContent = `${books.length} ${books.length === 1 ? "книга" : books.length >= 2 && books.length <= 4 ? "книги" : "книг"}`;
   $("#empty-state").classList.toggle("hidden", books.length > 0);
+  $("#library-controls").hidden = books.length === 0;
+  const search = $("#library-search").value.trim().toLocaleLowerCase();
+  const genre = $("#library-genre").value;
+  const sort = $("#library-sort").value;
+  const chapterTotal = books.reduce((sum, book) => sum + chaptersFor(book).length, 0);
+  const writtenChapters = books.reduce((sum, book) => sum + completedChapterCount(book), 0);
+  const totalWords = books.reduce((sum, book) => sum + chaptersFor(book)
+    .reduce((chapterSum, chapter) => chapterSum + wordCount(chapter?.text || ""), 0), 0);
+  $("#library-insights").hidden = books.length === 0;
+  $("#insight-books").textContent = books.length.toLocaleString("ru-RU");
+  $("#insight-chapters").textContent = `${writtenChapters} / ${chapterTotal}`;
+  $("#insight-words").textContent = totalWords.toLocaleString("ru-RU");
   const genreImages = {
     "Романтика": "/assets/visuals/genre-romance.jpg",
     "Фэнтези": "/assets/visuals/genre-fantasy.jpg",
@@ -100,9 +120,29 @@ function renderLibrary() {
     "Приключения": "/assets/visuals/genre-adventure.jpg",
     "Драма": "/assets/visuals/genre-drama.jpg"
   };
-  for (const book of [...books].sort((a, b) => b.updatedAt - a.updatedAt)) {
-    const words = book.chapters.reduce((sum, chapter) => sum + wordCount(chapter.text || ""), 0);
-    const completed = book.chapters.filter((chapter) => chapter.text?.trim()).length;
+  const visibleBooks = books
+    .filter((book) => {
+      const matchesGenre = !genre || book.genre === genre;
+      const searchable = `${book.title || ""} ${book.genre || ""} ${book.idea || ""}`.toLocaleLowerCase();
+      return matchesGenre && (!search || searchable.includes(search));
+    })
+    .sort((a, b) => {
+      if (sort === "title") return String(a.title || "").localeCompare(String(b.title || ""), "ru");
+      if (sort === "progress") {
+        const aChapters = chaptersFor(a);
+        const bChapters = chaptersFor(b);
+        const aProgress = completedChapterCount(a) / Math.max(1, aChapters.length);
+        const bProgress = completedChapterCount(b) / Math.max(1, bChapters.length);
+        return bProgress - aProgress || Number(b.updatedAt || 0) - Number(a.updatedAt || 0);
+      }
+      return Number(b.updatedAt || 0) - Number(a.updatedAt || 0);
+    });
+  $("#library-no-results").hidden = books.length === 0 || visibleBooks.length > 0;
+  for (const book of visibleBooks) {
+    const chapters = chaptersFor(book);
+    const words = chapters.reduce((sum, chapter) => sum + wordCount(chapter?.text || ""), 0);
+    const completed = completedChapterCount(book);
+    const progress = chapters.length ? Math.round((completed / chapters.length) * 100) : 0;
     const card = document.createElement("button");
     card.type = "button";
     const genreClass = {
@@ -115,7 +155,7 @@ function renderLibrary() {
     }[book.genre] || "genre-other";
     card.className = `book-card ${genreClass}`;
     const coverImage = genreImages[book.genre] || "/assets/visuals/hero-library.jpg";
-    card.innerHTML = `<img class="book-card-image" src="${coverImage}" alt="" loading="lazy"><span class="book-card-shade"></span><span class="card-genre">${escapeHtml(book.genre)} · ${book.language === "en" ? "English" : "Русский"}</span><h3>${escapeHtml(book.title)}</h3><span class="card-meta">${completed} из ${book.chapters.length} глав · ${words.toLocaleString("ru-RU")} слов</span><span class="book-card-open" aria-hidden="true">Открыть <b>↗</b></span>`;
+    card.innerHTML = `<img class="book-card-image" src="${coverImage}" alt="" loading="lazy"><span class="book-card-shade"></span><span class="card-genre">${escapeHtml(book.genre)} · ${book.language === "en" ? "English" : "Русский"}</span><h3>${escapeHtml(book.title)}</h3><span class="card-meta">${completed} из ${chapters.length} глав · ${words.toLocaleString("ru-RU")} слов</span><span class="card-progress"><span>${progress}% написано</span><span class="card-progress-track" aria-hidden="true"><span style="width:${progress}%"></span></span></span><span class="book-card-open" aria-hidden="true">Открыть <b>↗</b></span>`;
     card.addEventListener("click", () => openBook(book.id));
     grid.append(card);
   }
@@ -544,6 +584,9 @@ function bindEvents() {
   document.querySelectorAll(".genre-tile").forEach((tile) => {
     tile.addEventListener("click", () => showCreate(tile.dataset.genre));
   });
+  $("#library-search").addEventListener("input", renderLibrary);
+  $("#library-genre").addEventListener("change", renderLibrary);
+  $("#library-sort").addEventListener("change", renderLibrary);
   $("#back-library").addEventListener("click", () => { renderLibrary(); setView("library"); });
   $("#book-back").addEventListener("click", () => { renderLibrary(); setView("library"); });
   $("#plan-back").addEventListener("click", () => { renderBook(); setView("book"); });
