@@ -68,14 +68,55 @@
       </section>
 
       <section class="view active" id="library-view">
-        <div class="page-heading">
-          <div>
-            <p class="eyebrow">ВАША БИБЛИОТЕКА</p>
-            <h1>Истории, которые <em>станут книгами.</em></h1>
-            <p class="heading-copy">Начните с идеи. Остальное соберём по главам.</p>
+        <section class="library-hero" aria-label="Создание вашей книги">
+          <img class="hero-photo" src="/assets/visuals/hero-library.jpg" alt="" fetchpriority="high">
+          <div class="hero-scrim"></div>
+          <div class="hero-copy">
+            <p class="eyebrow"><span class="hero-spark">✦</span> ВАША ЛИЧНАЯ КНИЖНАЯ МАСТЕРСКАЯ</p>
+            <h1>Большие истории<br>начинаются <em>с идеи.</em></h1>
+            <p class="heading-copy">Задайте направление — мы поможем собрать сюжет, написать главы и превратить вашу историю в книгу.</p>
+            <button class="button button-primary hero-cta" id="hero-create" type="button">Создать свою книгу <span aria-hidden="true">→</span></button>
+            <div class="hero-footnote"><span class="hero-footnote-line"></span><span>ОТ ПЕРВОЙ СТРОКИ ДО ГОТОВОГО PDF</span></div>
           </div>
-          <div class="heading-ornament" aria-hidden="true">✳</div>
-        </div>
+          <div class="hero-art" aria-hidden="true">
+            <div class="hero-book">
+              <span class="hero-book-kicker">ИСТОРИЯ НАЧИНАЕТСЯ</span>
+              <span class="hero-book-title">Там, где<br><em>гаснут</em><br>звёзды</span>
+              <span class="hero-book-rule"></span>
+              <span class="hero-book-author">ВАША КНИГА</span>
+            </div>
+            <span class="hero-edition">LITERA · 2026</span>
+          </div>
+          <div class="hero-index" aria-hidden="true">01 <span>—</span> 03</div>
+        </section>
+
+        <section class="genre-gallery" aria-labelledby="genre-heading">
+          <div class="genre-gallery-heading">
+            <div><p class="eyebrow">ВЫБЕРИТЕ НАСТРОЕНИЕ</p><h2 id="genre-heading">С какой истории начнём?</h2></div>
+            <span>Коснитесь жанра — и начните с него</span>
+          </div>
+          <div class="genre-tiles">
+            <button class="genre-tile genre-tile-romance" type="button" data-genre="Романтика">
+              <img src="/assets/visuals/genre-romance.jpg" alt="" loading="lazy"><span>Романтика</span><i>01</i>
+            </button>
+            <button class="genre-tile genre-tile-fantasy" type="button" data-genre="Фэнтези">
+              <img src="/assets/visuals/genre-fantasy.jpg" alt="" loading="lazy"><span>Фэнтези</span><i>02</i>
+            </button>
+            <button class="genre-tile genre-tile-horror" type="button" data-genre="Мистика и хоррор">
+              <img src="/assets/visuals/genre-horror.jpg" alt="" loading="lazy"><span>Мистика</span><i>03</i>
+            </button>
+            <button class="genre-tile genre-tile-detective" type="button" data-genre="Детектив">
+              <img src="/assets/visuals/genre-detective.jpg" alt="" loading="lazy"><span>Детектив</span><i>04</i>
+            </button>
+            <button class="genre-tile genre-tile-adventure" type="button" data-genre="Приключения">
+              <img src="/assets/visuals/genre-adventure.jpg" alt="" loading="lazy"><span>Приключения</span><i>05</i>
+            </button>
+            <button class="genre-tile genre-tile-drama" type="button" data-genre="Драма">
+              <img src="/assets/visuals/genre-drama.jpg" alt="" loading="lazy"><span>Драма</span><i>06</i>
+            </button>
+          </div>
+        </section>
+
         <div class="library-toolbar">
           <div><h2>Мои проекты</h2><span class="project-count" id="project-count">0 книг</span></div>
           <button class="button button-secondary" id="empty-create" type="button">＋ Новая книга</button>

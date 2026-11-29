@@ -20,6 +20,13 @@ STATIC_FILES = {
     "styles.css",
     "favicon.ico",
     "yandex_02b232350385134c.html",
+    "assets/visuals/hero-library.jpg",
+    "assets/visuals/genre-romance.jpg",
+    "assets/visuals/genre-fantasy.jpg",
+    "assets/visuals/genre-horror.jpg",
+    "assets/visuals/genre-detective.jpg",
+    "assets/visuals/genre-adventure.jpg",
+    "assets/visuals/genre-drama.jpg",
 }
 RATE_LIMITS = {"generate": (20, 3600), "pdf": (10, 3600)}
 request_history = defaultdict(lambda: deque())

@@ -92,6 +92,14 @@ function renderLibrary() {
   grid.innerHTML = "";
   $("#project-count").textContent = `${books.length} ${books.length === 1 ? "книга" : books.length >= 2 && books.length <= 4 ? "книги" : "книг"}`;
   $("#empty-state").classList.toggle("hidden", books.length > 0);
+  const genreImages = {
+    "Романтика": "/assets/visuals/genre-romance.jpg",
+    "Фэнтези": "/assets/visuals/genre-fantasy.jpg",
+    "Мистика и хоррор": "/assets/visuals/genre-horror.jpg",
+    "Детектив": "/assets/visuals/genre-detective.jpg",
+    "Приключения": "/assets/visuals/genre-adventure.jpg",
+    "Драма": "/assets/visuals/genre-drama.jpg"
+  };
   for (const book of [...books].sort((a, b) => b.updatedAt - a.updatedAt)) {
     const words = book.chapters.reduce((sum, chapter) => sum + wordCount(chapter.text || ""), 0);
     const completed = book.chapters.filter((chapter) => chapter.text?.trim()).length;
@@ -106,7 +114,8 @@ function renderLibrary() {
       "Драма": "genre-drama"
     }[book.genre] || "genre-other";
     card.className = `book-card ${genreClass}`;
-    card.innerHTML = `<span class="card-genre">${escapeHtml(book.genre)} · ${book.language === "en" ? "English" : "Русский"}</span><h3>${escapeHtml(book.title)}</h3><span class="card-meta">${completed} из ${book.chapters.length} глав · ${words.toLocaleString("ru-RU")} слов</span>`;
+    const coverImage = genreImages[book.genre] || "/assets/visuals/hero-library.jpg";
+    card.innerHTML = `<img class="book-card-image" src="${coverImage}" alt="" loading="lazy"><span class="book-card-shade"></span><span class="card-genre">${escapeHtml(book.genre)} · ${book.language === "en" ? "English" : "Русский"}</span><h3>${escapeHtml(book.title)}</h3><span class="card-meta">${completed} из ${book.chapters.length} глав · ${words.toLocaleString("ru-RU")} слов</span><span class="book-card-open" aria-hidden="true">Открыть <b>↗</b></span>`;
     card.addEventListener("click", () => openBook(book.id));
     grid.append(card);
   }
@@ -521,12 +530,20 @@ async function deleteCloudBook(bookId) {
 }
 
 function bindEvents() {
-  const showCreate = () => { $("#brief-form").reset(); setView("create"); };
+  const showCreate = (genre) => {
+    $("#brief-form").reset();
+    if (genre) $("#book-genre").value = genre;
+    setView("create");
+  };
   $("#nav-library").addEventListener("click", () => { renderLibrary(); setView("library"); });
   $("#nav-create").addEventListener("click", showCreate);
   $("#top-create").addEventListener("click", showCreate);
   $("#empty-create").addEventListener("click", showCreate);
   $("#empty-start").addEventListener("click", showCreate);
+  $("#hero-create").addEventListener("click", () => showCreate());
+  document.querySelectorAll(".genre-tile").forEach((tile) => {
+    tile.addEventListener("click", () => showCreate(tile.dataset.genre));
+  });
   $("#back-library").addEventListener("click", () => { renderLibrary(); setView("library"); });
   $("#book-back").addEventListener("click", () => { renderLibrary(); setView("library"); });
   $("#plan-back").addEventListener("click", () => { renderBook(); setView("book"); });

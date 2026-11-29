@@ -10,12 +10,13 @@
 - GigaChat или OpenRouter через общий OpenAI-совместимый интерфейс
 - Supabase Auth, RLS и личная библиотека книг
 - Шаблоны обложек для каждого жанра
+- Фотографии-настроения для жанров, кинематографическая главная и мягкие анимации
 - Серверный A4 PDF с оглавлением и локальным шрифтом
 - Русский и английский интерфейс генерации
 
 ## English
 
-Litera turns an idea into an edited chapter plan and a downloadable A4 PDF. It uses GigaChat or OpenRouter behind one provider interface, stores books in Supabase, and creates cover art locally by genre.
+Litera turns an idea into an edited chapter plan and a downloadable A4 PDF. It uses GigaChat or OpenRouter behind one provider interface, stores books in Supabase, and pairs locally generated book covers with a cinematic, photo-led interface.
 
 1. Copy `.env.example` to `.env`.
 2. Set `GIGACHAT_API_KEY` and, for cloud storage, `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
