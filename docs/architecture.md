@@ -4,20 +4,20 @@
 
 ```mermaid
 flowchart LR
-  Browser -->|Email/password and session| Auth[Supabase Auth]
+  Browser -->|Signed in session| Auth[Supabase Auth]
   Reader[Public reader in browser]
-  Browser -->|books REST requests with anon key + user session| DB[(Supabase public.books)]
-  DB -->|RLS: auth.uid() = owner| Browser
-  Browser -->|hash-only create/revoke RPC| DB
+  Browser -->|Book requests with user session| DB[(Supabase books)]
+  DB -->|Owner-only row policy| Browser
+  Browser -->|Create or revoke link by hash| DB
   Reader -->|SHA-256 token hash| DB
-  DB -->|allowlisted public book fields| Reader
-  Browser -->|Bearer token: generate / export / delete account| App[Python server on Render]
-  App -->|Validate bearer token| Auth
-  App -->|generation prompt; no book database access| LLM[GigaChat or OpenRouter]
-  LLM -->|generated text| App
-  App -->|EPUB / DOCX / PDF or generated text| Browser
-  Browser -->|local cache and manual JSON backup| Local[Browser storage / user device]
-  App -->|admin user deletion, server-only service key| Auth
+  DB -->|Public book fields only| Reader
+  Browser -->|Generate export or delete account| App[Python server on Render]
+  App -->|Validate user token| Auth
+  App -->|Story prompt only| LLM[GigaChat or OpenRouter]
+  LLM -->|Generated text| App
+  App -->|Downloadable exports or generated text| Browser
+  Browser -->|Local cache and manual backup| Local[Browser storage]
+  App -->|Admin account deletion| Auth
 ```
 
 ## Components
