@@ -1,4 +1,10 @@
 const STORAGE_KEY = "litera.books.v1";
+const DAILY_WRITING_GOAL_KEY = "litera.daily-writing-goal.v1";
+const DEFAULT_DAILY_WRITING_GOAL = 500;
+const MIN_DAILY_WRITING_GOAL = 100;
+const MAX_DAILY_WRITING_GOAL = 10000;
+const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const VERSION_SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000;
 const $ = (selector) => document.querySelector(selector);
 const views = ["auth", "library", "create", "book", "plan", "editor"];
 let books = loadBooks();
@@ -9,9 +15,21 @@ let cloudClient = null;
 let cloudSession = null;
 let cloudUserId = null;
 let cloudEnabled = false;
+let accountDeletionEnabled = false;
+let initializationInProgress = false;
 let storageKey = STORAGE_KEY;
+let dailyWritingState = null;
+let dailyWritingStateKey = null;
+let speechGeneration = 0;
 let cloudSaveTimer;
+let cloudRetryTimer;
+let versionSnapshotTimer;
+let cloudRetryDelay = 5000;
+const pendingCloudBooks = new Map();
+const cloudBookVersions = new Map();
+const cloudConflicts = new Map();
 let passwordRecoveryMode = new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery";
+const sharedBookToken = new URLSearchParams(window.location.hash.slice(1)).get("share");
 
 function loadBooks() {
   try {
@@ -33,21 +51,130 @@ function persist() {
     const book = getActiveBook();
     if (book) {
       clearTimeout(cloudSaveTimer);
-      cloudSaveTimer = setTimeout(() => {
-        void cloudClient.from("books").upsert({
-          id: book.id,
-          owner: cloudUserId,
-          book,
-          updated_at: new Date().toISOString()
-        }).then(({ error }) => {
-          if (error) showToast(`Не удалось сохранить в Supabase: ${error.message}`, true);
-        }).catch((error) => {
-          showToast(`Не удалось сохранить в Supabase: ${error.message || error}`, true);
-        });
-      }, 700);
+      cloudSaveTimer = setTimeout(() => { void saveCloudBook(book); }, 700);
     }
   }
   return true;
+}
+
+async function saveCloudBook(book) {
+  if (!cloudClient || !cloudSession || !cloudUserId) return true;
+  const ownerId = cloudUserId;
+  const pendingKey = `${ownerId}:${book.id}`;
+  if (cloudConflicts.has(book.id)) return false;
+  pendingCloudBooks.set(pendingKey, { ownerId, book });
+  try {
+    const updatedAt = new Date().toISOString();
+    const baseVersion = cloudBookVersions.get(book.id);
+    let result;
+    if (baseVersion) {
+      result = await cloudClient.from("books")
+        .update({ book, updated_at: updatedAt })
+        .eq("id", book.id)
+        .eq("owner", ownerId)
+        .eq("updated_at", baseVersion)
+        .select("updated_at")
+        .maybeSingle();
+    } else {
+      result = await cloudClient.from("books")
+        .insert({ id: book.id, owner: ownerId, book, updated_at: updatedAt })
+        .select("updated_at")
+        .single();
+    }
+    if (result.error) {
+      if (result.error.code === "23505" && !baseVersion) {
+        await loadCloudConflict(book, ownerId);
+        return false;
+      }
+      throw result.error;
+    }
+    if (!result.data) {
+      await loadCloudConflict(book, ownerId);
+      return false;
+    }
+    cloudBookVersions.set(book.id, result.data.updated_at);
+    pendingCloudBooks.delete(pendingKey);
+    cloudConflicts.delete(book.id);
+    $("#save-conflict-actions").hidden = true;
+    cloudRetryDelay = 5000;
+    if (activeBookId === book.id && $("#editor-view").classList.contains("active")) {
+      $("#save-status").textContent = `Сохранено в облако · ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`;
+    }
+    return true;
+  } catch (error) {
+    console.error("Could not save book to Supabase.", error);
+    if (activeBookId === book.id && $("#editor-view").classList.contains("active")) {
+      $("#save-status").textContent = "Сохранено на устройстве · ждём подключения к облаку";
+    }
+    scheduleCloudRetry();
+    showToast("Не удалось синхронизировать книгу. Она сохранена в этом браузере.", true);
+    return false;
+  }
+}
+
+async function loadCloudConflict(book, ownerId) {
+  const { data, error } = await cloudClient.from("books")
+    .select("book,updated_at")
+    .eq("id", book.id)
+    .eq("owner", ownerId)
+    .maybeSingle();
+  if (error) {
+    console.error("Could not load the latest version of a conflicting book.", error);
+    showToast("Не удалось проверить версию книги в облаке. Локальная копия сохранена.", true);
+    return;
+  }
+  cloudConflicts.set(book.id, {
+    remoteBook: data?.book || null,
+    remoteVersion: data?.updated_at || null
+  });
+  if (activeBookId === book.id) {
+    $("#save-status").textContent = "Книга изменена в другой вкладке. Выберите версию.";
+    $("#save-conflict-actions").hidden = false;
+  } else {
+    showToast("Книга изменена в другой вкладке. Откройте редактор, чтобы выбрать версию.", true);
+  }
+}
+
+function resolveCloudConflict(useRemote) {
+  const book = getActiveBook();
+  const conflict = book && cloudConflicts.get(book.id);
+  if (!book || !conflict) return;
+  const pendingKey = `${cloudUserId}:${book.id}`;
+  if (useRemote) {
+    if (!conflict.remoteBook) {
+      showToast("В облаке больше нет этой книги. Можно оставить локальную копию.", true);
+      return;
+    }
+    const index = books.findIndex((item) => item.id === book.id);
+    books[index] = conflict.remoteBook;
+    cloudBookVersions.set(book.id, conflict.remoteVersion);
+    pendingCloudBooks.delete(pendingKey);
+    cloudConflicts.delete(book.id);
+    try { localStorage.setItem(storageKey, JSON.stringify(books)); }
+    catch { showToast("Не удалось обновить локальный кеш книги.", true); }
+    $("#save-conflict-actions").hidden = true;
+    openEditor(activeChapterId);
+    showToast("Загружена версия из облака.");
+    return;
+  }
+  cloudBookVersions.set(book.id, conflict.remoteVersion);
+  cloudConflicts.delete(book.id);
+  $("#save-conflict-actions").hidden = true;
+  void saveCloudBook(book);
+}
+
+function scheduleCloudRetry() {
+  if (!cloudClient || !cloudUserId || !pendingCloudBooks.size) return;
+  clearTimeout(cloudRetryTimer);
+  cloudRetryTimer = setTimeout(() => { void syncPendingCloudBooks(); }, cloudRetryDelay);
+  cloudRetryDelay = Math.min(cloudRetryDelay * 2, 60_000);
+}
+
+async function syncPendingCloudBooks() {
+  if (!navigator.onLine || !cloudUserId) return;
+  clearTimeout(cloudRetryTimer);
+  const pending = [...pendingCloudBooks.values()].filter((entry) => entry.ownerId === cloudUserId);
+  for (const entry of pending) await saveCloudBook(entry.book);
 }
 
 function uid() {
@@ -71,6 +198,11 @@ function showToast(message, error = false) {
 
 function setView(name, breadcrumb) {
   if (cloudEnabled && !cloudSession && name !== "auth") name = "auth";
+  if (name !== "editor") stopChapterSpeech(false);
+  if (name !== "editor") {
+    clearTimeout(versionSnapshotTimer);
+    versionSnapshotTimer = null;
+  }
   for (const view of views) $(`#${view}-view`).classList.toggle("active", view === name);
   $("#breadcrumb-current").textContent = breadcrumb || ({
     auth: "Вход",
@@ -98,29 +230,33 @@ function completedChapterCount(book) {
 function renderLibrary() {
   const grid = $("#book-grid");
   grid.innerHTML = "";
-  $("#project-count").textContent = `${books.length} ${books.length === 1 ? "книга" : books.length >= 2 && books.length <= 4 ? "книги" : "книг"}`;
-  $("#empty-state").classList.toggle("hidden", books.length > 0);
-  $("#library-controls").hidden = books.length === 0;
+  const activeBooks = books.filter((book) => !book.deletedAt);
+  const trashedBooks = books.filter((book) => book.deletedAt);
+  $("#project-count").textContent = `${activeBooks.length} ${activeBooks.length === 1 ? "книга" : activeBooks.length >= 2 && activeBooks.length <= 4 ? "книги" : "книг"}`;
+  $("#empty-state").classList.toggle("hidden", activeBooks.length > 0);
+  $("#library-controls").hidden = activeBooks.length === 0;
+  $("#trash-count").textContent = String(trashedBooks.length);
   const search = $("#library-search").value.trim().toLocaleLowerCase();
   const genre = $("#library-genre").value;
   const sort = $("#library-sort").value;
-  const chapterTotal = books.reduce((sum, book) => sum + chaptersFor(book).length, 0);
-  const writtenChapters = books.reduce((sum, book) => sum + completedChapterCount(book), 0);
-  const totalWords = books.reduce((sum, book) => sum + chaptersFor(book)
+  const chapterTotal = activeBooks.reduce((sum, book) => sum + chaptersFor(book).length, 0);
+  const writtenChapters = activeBooks.reduce((sum, book) => sum + completedChapterCount(book), 0);
+  const totalWords = activeBooks.reduce((sum, book) => sum + chaptersFor(book)
     .reduce((chapterSum, chapter) => chapterSum + wordCount(chapter?.text || ""), 0), 0);
-  $("#library-insights").hidden = books.length === 0;
-  $("#insight-books").textContent = books.length.toLocaleString("ru-RU");
+  renderDailyWritingGoal(totalWords);
+  $("#library-insights").hidden = activeBooks.length === 0;
+  $("#insight-books").textContent = activeBooks.length.toLocaleString("ru-RU");
   $("#insight-chapters").textContent = `${writtenChapters} / ${chapterTotal}`;
   $("#insight-words").textContent = totalWords.toLocaleString("ru-RU");
   const genreImages = {
-    "Романтика": "/assets/visuals/genre-romance.jpg",
-    "Фэнтези": "/assets/visuals/genre-fantasy.jpg",
-    "Мистика и хоррор": "/assets/visuals/genre-horror.jpg",
-    "Детектив": "/assets/visuals/genre-detective.jpg",
-    "Приключения": "/assets/visuals/genre-adventure.jpg",
-    "Драма": "/assets/visuals/genre-drama.jpg"
+    "Романтика": "/assets/visuals/genre-romance.webp",
+    "Фэнтези": "/assets/visuals/genre-fantasy.webp",
+    "Мистика и хоррор": "/assets/visuals/genre-horror.webp",
+    "Детектив": "/assets/visuals/genre-detective.webp",
+    "Приключения": "/assets/visuals/genre-adventure.webp",
+    "Драма": "/assets/visuals/genre-drama.webp"
   };
-  const visibleBooks = books
+  const visibleBooks = activeBooks
     .filter((book) => {
       const matchesGenre = !genre || book.genre === genre;
       const searchable = `${book.title || ""} ${book.genre || ""} ${book.idea || ""}`.toLocaleLowerCase();
@@ -137,7 +273,7 @@ function renderLibrary() {
       }
       return Number(b.updatedAt || 0) - Number(a.updatedAt || 0);
     });
-  $("#library-no-results").hidden = books.length === 0 || visibleBooks.length > 0;
+  $("#library-no-results").hidden = activeBooks.length === 0 || visibleBooks.length > 0;
   for (const book of visibleBooks) {
     const chapters = chaptersFor(book);
     const words = chapters.reduce((sum, chapter) => sum + wordCount(chapter?.text || ""), 0);
@@ -156,17 +292,104 @@ function renderLibrary() {
       "Драма": "genre-drama"
     }[book.genre] || "genre-other";
     card.className = `book-card ${genreClass}`;
-    const coverImage = genreImages[book.genre] || "/assets/visuals/hero-library.jpg";
+    const coverImage = genreImages[book.genre] || "/assets/visuals/hero-library.webp";
     const sectionName = format === "short_story" ? "частей" : "глав";
     const volumeLabel = `${words.toLocaleString("ru-RU")} слов`;
     card.innerHTML = `<img class="book-card-image" src="${coverImage}" alt="" loading="lazy"><span class="book-card-shade"></span><span class="card-genre">${escapeHtml(formatLabel)} · ${escapeHtml(book.genre)} · ${book.language === "en" ? "English" : "Русский"}</span><h3>${escapeHtml(book.title)}</h3><span class="card-meta">${completed} из ${chapters.length} ${sectionName} · ${volumeLabel}</span><span class="card-progress"><span>${progress}% готово</span><span class="card-progress-track" aria-hidden="true"><span style="width:${progress}%"></span></span></span><span class="book-card-open" aria-hidden="true">Открыть <b>↗</b></span>`;
     card.addEventListener("click", () => openBook(book.id));
     grid.append(card);
   }
+  renderTrash(trashedBooks);
+}
+
+function renderTrash(trashedBooks) {
+  const list = $("#trash-list");
+  list.replaceChildren();
+  $("#trash-empty").hidden = trashedBooks.length > 0;
+  for (const book of trashedBooks) {
+    const row = document.createElement("div");
+    row.className = "trash-row";
+    const details = document.createElement("span");
+    const title = document.createElement("strong");
+    title.textContent = book.title || "Без названия";
+    const expiry = document.createElement("small");
+    const daysLeft = Math.max(0, Math.ceil((Number(book.deletedAt) + TRASH_RETENTION_MS - Date.now()) / 86400000));
+    expiry.textContent = `Удалится через ${daysLeft} дн.`;
+    details.append(title, expiry);
+    const actions = document.createElement("span");
+    const restore = document.createElement("button");
+    restore.type = "button";
+    restore.className = "button button-secondary button-small";
+    restore.dataset.trashAction = "restore";
+    restore.dataset.bookId = book.id;
+    restore.textContent = "Восстановить";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "button button-danger button-small";
+    remove.dataset.trashAction = "delete";
+    remove.dataset.bookId = book.id;
+    remove.textContent = "Удалить навсегда";
+    actions.append(restore, remove);
+    row.append(details, actions);
+    list.append(row);
+  }
 }
 
 function wordCount(text) {
   return (text.trim().match(/\S+/g) || []).length;
+}
+
+function localDateKey() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function dailyWritingStorageKey() {
+  return `${DAILY_WRITING_GOAL_KEY}.${cloudUserId || "local"}`;
+}
+
+function saveDailyWritingState(state) {
+  try {
+    localStorage.setItem(dailyWritingStateKey, JSON.stringify(state));
+    return true;
+  } catch (error) {
+    console.error("Could not save daily writing goal.", error);
+    showToast("Не удалось сохранить дневную цель в этом браузере.", true);
+    return false;
+  }
+}
+
+function renderDailyWritingGoal(totalWords) {
+  const key = dailyWritingStorageKey();
+  const today = localDateKey();
+  if (dailyWritingStateKey !== key || !dailyWritingState || dailyWritingState.date !== today) {
+    let stored = null;
+    try {
+      stored = JSON.parse(localStorage.getItem(key) || "null");
+    } catch (error) {
+      console.error("Could not read daily writing goal.", error);
+    }
+    const goal = Number.isInteger(stored?.goal)
+      && stored.goal >= MIN_DAILY_WRITING_GOAL
+      && stored.goal <= MAX_DAILY_WRITING_GOAL
+      ? stored.goal
+      : DEFAULT_DAILY_WRITING_GOAL;
+    dailyWritingStateKey = key;
+    dailyWritingState = stored?.date === today && Number.isInteger(stored?.startingWords) && stored.startingWords >= 0
+      ? { date: today, startingWords: stored.startingWords, goal }
+      : { date: today, startingWords: totalWords, goal };
+    if (stored?.date !== today || stored?.goal !== goal) saveDailyWritingState(dailyWritingState);
+  }
+
+  const writtenWords = Math.max(0, totalWords - dailyWritingState.startingWords);
+  const progress = $("#daily-goal-progress");
+  progress.max = dailyWritingState.goal;
+  progress.value = Math.min(writtenWords, dailyWritingState.goal);
+  progress.setAttribute("aria-valuetext", `${writtenWords} из ${dailyWritingState.goal} слов`);
+  $("#daily-goal-status").textContent = writtenWords >= dailyWritingState.goal
+    ? `Цель достигнута! ${writtenWords.toLocaleString("ru-RU")} слов сегодня`
+    : `${writtenWords.toLocaleString("ru-RU")} из ${dailyWritingState.goal.toLocaleString("ru-RU")} слов · осталось ${(dailyWritingState.goal - writtenWords).toLocaleString("ru-RU")}`;
+  $("#daily-writing-goal").value = String(dailyWritingState.goal);
 }
 
 const FORMAT_DETAILS = {
@@ -308,19 +531,22 @@ async function generateOutline(book) {
   }
 }
 
-async function apiGenerate(kind, book, chapter) {
+async function apiGenerate(kind, book, chapter, options = {}) {
   const chapterIndex = chapter ? book.chapters.findIndex((item) => item.id === chapter.id) : -1;
   const previousSummaries = chapterIndex > 0
     ? book.chapters.slice(Math.max(0, chapterIndex - 8), chapterIndex).map((item) =>
       `${item.title}: ${(item.text || item.summary || "").slice(0, 500)}`)
     : [];
+  const previousExcerpt = chapterIndex > 0
+    ? (book.chapters[chapterIndex - 1].text || "").slice(-1500)
+    : "";
   const compactBook = {
     title: book.title,
     format: book.format === "short_story" ? "short_story" : "novel",
-    idea: book.idea,
-    details: book.details,
-    characters: book.characters,
-    worldNotes: book.worldNotes,
+    idea: String(book.idea || "").slice(0, kind === "consistency" ? 2500 : 5000),
+    details: String(book.details || "").slice(0, kind === "consistency" ? 1500 : 3000),
+    characters: String(book.characters || "").slice(0, kind === "consistency" ? 2000 : 4000),
+    worldNotes: String(book.worldNotes || "").slice(0, kind === "consistency" ? 1500 : 3000),
     genre: book.genre,
     language: book.language,
     chapterCount: book.chapterCount,
@@ -336,12 +562,46 @@ async function apiGenerate(kind, book, chapter) {
       kind,
       book: compactBook,
       chapter: chapter ? { title: chapter.title, summary: chapter.summary, note: chapter.note } : undefined,
-      previousSummaries
+      previousSummaries,
+      previousExcerpt,
+      selectedText: options.selectedText,
+      revisionMode: options.revisionMode,
+      chapters: options.chapters
     })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `Ошибка генератора (${response.status}).`);
   return data;
+}
+
+async function checkBookConsistency() {
+  const book = getActiveBook();
+  if (!book) return;
+  const button = $("#check-consistency");
+  const status = $("#book-generation-status");
+  button.disabled = true;
+  status.hidden = false;
+  $("#book-generation-status-text").textContent = "Проверяем план и выдержки глав…";
+  const chapters = book.chapters.slice(0, 16).map((chapter) => {
+    const text = chapter.text || "";
+    const excerpt = text.length <= 450 ? text : `${text.slice(0, 300)}\n[…]\n${text.slice(-150)}`;
+    return {
+      title: chapter.title || "Без названия",
+      summary: (chapter.summary || "").slice(0, 350),
+      text: excerpt
+    };
+  });
+  try {
+    const result = await apiGenerate("consistency", book, null, { chapters });
+    if (!result.text?.trim()) throw new Error("Проверка не вернула отчёт.");
+    $("#consistency-report-text").textContent = result.text.trim();
+    $("#consistency-report-dialog").showModal();
+  } catch (error) {
+    showToast(error.message || "Не удалось проверить согласованность.", true);
+  } finally {
+    button.disabled = false;
+    status.hidden = true;
+  }
 }
 
 async function getAccessToken() {
@@ -377,6 +637,10 @@ function openBook(id) {
 function renderBook() {
   const book = getActiveBook();
   if (!book) return;
+  const canShareBook = Boolean(cloudClient && cloudSession && cloudUserId && !book.deletedAt);
+  $("#share-book").hidden = !canShareBook;
+  $("#revoke-share").hidden = !canShareBook;
+  $("#share-status").textContent = "";
   const format = book.format === "short_story" ? "short_story" : "novel";
   const formatName = format === "short_story" ? "РАССКАЗ" : "РОМАН";
   const sectionName = format === "short_story" ? "частей" : "глав";
@@ -411,6 +675,154 @@ function saveBookNotes() {
   $("#book-notes-status").textContent = "Заметки сохранены автоматически и учитываются при генерации.";
 }
 
+function bytesToHex(bytes) {
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function createBookShare(event) {
+  event.preventDefault();
+  const book = getActiveBook();
+  const status = $("#share-dialog-status");
+  if (!book || !cloudClient || !cloudSession || !cloudUserId) {
+    status.textContent = "Для ссылки войдите в аккаунт и откройте облачную книгу.";
+    return;
+  }
+  const button = $("#create-share");
+  button.disabled = true;
+  status.textContent = "Создаём ссылку…";
+  $("#share-link-result").hidden = true;
+  try {
+    if (!window.crypto?.getRandomValues || !window.crypto?.subtle) {
+      throw new Error("Браузер не поддерживает безопасную генерацию ссылки. Откройте сайт по HTTPS.");
+    }
+    const tokenBytes = window.crypto.getRandomValues(new Uint8Array(32));
+    const token = base64UrlEncode(tokenBytes);
+    const digest = await window.crypto.subtle.digest("SHA-256", tokenBytes);
+    const { error } = await cloudClient.rpc("create_book_share_link", {
+      p_book_id: book.id,
+      p_token_hash: bytesToHex(new Uint8Array(digest)),
+      p_expires_days: Number($("#share-expiry").value)
+    });
+    if (error) throw error;
+    const shareUrl = new URL("/", window.location.origin);
+    shareUrl.hash = new URLSearchParams({ share: token }).toString();
+    $("#share-url").value = shareUrl.href;
+    $("#share-link-result").hidden = false;
+    status.textContent = "Ссылка создана. Сохраните её сейчас: токен не хранится на сервере и повторно не показывается.";
+    $("#share-status").textContent = "Активная ссылка создана; её срок действия ограничен выбранным периодом.";
+  } catch (error) {
+    console.error("Could not create a book share link.", error);
+    status.textContent = `Не удалось создать ссылку: ${error.message || "ошибка Supabase"}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function revokeBookShare() {
+  const book = getActiveBook();
+  if (!book || !cloudClient || !cloudSession || !cloudUserId) {
+    showToast("Для отзыва ссылки войдите в аккаунт.", true);
+    return;
+  }
+  if (!window.confirm("Отозвать публичную ссылку на эту книгу? Все ранее созданные ссылки перестанут работать.")) return;
+  const button = $("#revoke-share");
+  button.disabled = true;
+  try {
+    const { data, error } = await cloudClient.rpc("revoke_book_share_link", { p_book_id: book.id });
+    if (error) throw error;
+    $("#share-status").textContent = data ? "Публичная ссылка отозвана." : "Для этой книги не было активной ссылки.";
+  } catch (error) {
+    console.error("Could not revoke a book share link.", error);
+    $("#share-status").textContent = `Не удалось отозвать ссылку: ${error.message || "ошибка Supabase"}`;
+    showToast("Не удалось отозвать публичную ссылку.", true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function loadSharedBook(token) {
+  document.body.classList.add("shared-mode");
+  $("#shared-book-page").hidden = false;
+  history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+  const status = $("#shared-book-status");
+  try {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error("Ссылка некорректна или повреждена.");
+    if (!window.crypto?.subtle || !window.supabase?.createClient) {
+      throw new Error("Не удалось загрузить защищённый просмотрщик. Проверьте подключение и откройте ссылку повторно.");
+    }
+    const tokenBase64 = token.replace(/-/g, "+").replace(/_/g, "/");
+    const tokenBinary = atob(tokenBase64 + "=".repeat((4 - tokenBase64.length % 4) % 4));
+    const tokenBytes = Uint8Array.from(tokenBinary, (character) => character.charCodeAt(0));
+    if (tokenBytes.length !== 32) throw new Error("Ссылка некорректна или повреждена.");
+    const digest = await window.crypto.subtle.digest("SHA-256", tokenBytes);
+
+    const configResponse = await fetch("/api/config");
+    if (!configResponse.ok) throw new Error(`Не удалось подключиться к сайту (${configResponse.status}).`);
+    const config = await configResponse.json();
+    if (!config.supabaseUrl || !config.supabaseAnonKey) throw new Error("Публичный просмотр временно недоступен.");
+    const publicClient = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+    });
+    const { data, error } = await publicClient.rpc("get_shared_book", {
+      p_token_hash: bytesToHex(new Uint8Array(digest))
+    });
+    if (error) throw error;
+    if (!data || typeof data !== "object" || typeof data.title !== "string" || !Array.isArray(data.chapters)) {
+      throw new Error("Ссылка недействительна, отозвана или срок её действия истёк.");
+    }
+    const chapters = data.chapters;
+    const totalLength = chapters.reduce((sum, chapter) => sum + (typeof chapter?.text === "string" ? chapter.text.length : 0), 0);
+    if (chapters.length > 16 || totalLength > 2_000_000) {
+      throw new Error("Эта книга слишком велика для безопасного просмотра по ссылке.");
+    }
+
+    $("#shared-book-title").textContent = data.title.slice(0, 300);
+    const metadata = [data.author, data.genre, data.language]
+      .filter((value) => typeof value === "string" && value.trim())
+      .map((value) => value.slice(0, 100));
+    $("#shared-book-meta").textContent = metadata.join(" · ");
+    const container = $("#shared-book-chapters");
+    container.replaceChildren();
+    chapters.forEach((chapter, index) => {
+      const section = document.createElement("section");
+      section.className = "shared-chapter";
+      const heading = document.createElement("h2");
+      heading.textContent = `${index + 1}. ${typeof chapter?.title === "string" ? chapter.title : "Без названия"}`;
+      section.append(heading);
+      if (typeof chapter?.summary === "string" && chapter.summary.trim()) {
+        const summary = document.createElement("p");
+        summary.className = "shared-chapter-summary";
+        summary.textContent = chapter.summary;
+        section.append(summary);
+      }
+      if (typeof chapter?.text === "string" && chapter.text.trim()) {
+        const text = document.createElement("div");
+        text.className = "shared-chapter-text";
+        text.textContent = chapter.text;
+        section.append(text);
+      } else {
+        const empty = document.createElement("p");
+        empty.className = "shared-chapter-summary";
+        empty.textContent = "Текст этой главы пока не добавлен.";
+        section.append(empty);
+      }
+      container.append(section);
+    });
+    $("#shared-book-content").hidden = false;
+    document.title = `${data.title.slice(0, 100)} · Литера`;
+    status.hidden = true;
+  } catch (error) {
+    console.error("Could not load the shared book.", error);
+    status.textContent = error.message || "Не удалось загрузить книгу. Проверьте ссылку и подключение.";
+  }
+}
+
 function openEditor(chapterId) {
   activeChapterId = chapterId;
   const book = getActiveBook();
@@ -423,6 +835,9 @@ function openEditor(chapterId) {
   $("#chapter-note").value = chapter.note || "";
   $("#editor-summary").textContent = chapter.summary || "Пока нет описания главы.";
   $("#chapter-text").placeholder = "Текст истории появится здесь — его можно сразу редактировать.";
+  const conflictExists = cloudConflicts.has(book.id);
+  $("#save-conflict-actions").hidden = !conflictExists;
+  if (conflictExists) $("#save-status").textContent = "Книга изменена в другой вкладке. Выберите версию.";
   renderChapterVersions(chapter);
   updateEditorCount();
   setView("editor");
@@ -445,7 +860,169 @@ function renderChapterVersions(chapter) {
       select.append(option);
     }
   }
+  $("#compare-version").disabled = !versions.length;
   $("#restore-version").disabled = !versions.length;
+}
+
+function renderVersionDiff(beforeText, afterText) {
+  const before = beforeText.split("\n");
+  const after = afterText.split("\n");
+  const left = $("#compare-version-text");
+  const right = $("#compare-current-text");
+  left.replaceChildren();
+  right.replaceChildren();
+  let operations = [];
+
+  if ((before.length + 1) * (after.length + 1) <= 200_000) {
+    const width = after.length + 1;
+    const lengths = new Uint32Array((before.length + 1) * width);
+    for (let i = before.length - 1; i >= 0; i -= 1) {
+      for (let j = after.length - 1; j >= 0; j -= 1) {
+        const index = i * width + j;
+        lengths[index] = before[i] === after[j]
+          ? lengths[(i + 1) * width + j + 1] + 1
+          : Math.max(lengths[(i + 1) * width + j], lengths[index + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < before.length || j < after.length) {
+      if (i < before.length && j < after.length && before[i] === after[j]) {
+        operations.push(["same", before[i]]);
+        i += 1;
+        j += 1;
+      } else if (i < before.length && (j >= after.length
+        || lengths[(i + 1) * width + j] >= lengths[i * width + j + 1])) {
+        operations.push(["removed", before[i]]);
+        i += 1;
+      } else {
+        operations.push(["added", after[j]]);
+        j += 1;
+      }
+    }
+  } else {
+    let prefix = 0;
+    while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix += 1;
+    let suffix = 0;
+    while (suffix < before.length - prefix && suffix < after.length - prefix
+      && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix += 1;
+    if (prefix) operations.push(["same", before.slice(0, prefix).join("\n")]);
+    const removed = before.slice(prefix, before.length - suffix);
+    const added = after.slice(prefix, after.length - suffix);
+    if (removed.length) operations.push(["removed", removed.join("\n")]);
+    if (added.length) operations.push(["added", added.join("\n")]);
+    if (suffix) operations.push(["same", before.slice(before.length - suffix).join("\n")]);
+  }
+
+  for (const [kind, line] of operations) {
+    const target = kind === "added" ? right : left;
+    const other = kind === "added" ? left : right;
+    if (kind === "same") {
+      left.append(document.createTextNode(`${line}\n`));
+      right.append(document.createTextNode(`${line}\n`));
+      continue;
+    }
+    const marked = document.createElement("span");
+    marked.className = `diff-${kind}`;
+    marked.textContent = `${line}\n`;
+    target.append(marked);
+    other.append(document.createTextNode("\n"));
+  }
+}
+
+function speechChunks(text, maxLength = 1800) {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  const sentences = normalized.match(/[^.!?…]+[.!?…]+["»”')\]]*|[^.!?…]+$/gu) || [];
+  const chunks = [];
+  let current = "";
+  for (const sentence of sentences) {
+    let remaining = sentence.trim();
+    while (remaining.length > maxLength) {
+      const splitAt = remaining.lastIndexOf(" ", maxLength);
+      const boundary = splitAt > 0 ? splitAt : maxLength;
+      const part = remaining.slice(0, boundary).trim();
+      if (current) chunks.push(current);
+      chunks.push(part);
+      current = "";
+      remaining = remaining.slice(boundary).trim();
+    }
+    if (remaining && `${current} ${remaining}`.trim().length > maxLength) {
+      if (current) chunks.push(current);
+      current = remaining;
+    } else {
+      current = `${current} ${remaining}`.trim();
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+function stopChapterSpeech(updateStatus = true) {
+  speechGeneration += 1;
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  $("#read-chapter").disabled = false;
+  $("#stop-reading").disabled = true;
+  if (updateStatus) $("#reading-status").textContent = "Озвучивание остановлено.";
+}
+
+function readChapterAloud() {
+  if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
+    showToast("В этом браузере озвучивание не поддерживается.", true);
+    return;
+  }
+  saveChapter(false);
+  const book = getActiveBook();
+  const chapter = book?.chapters.find((item) => item.id === activeChapterId);
+  const chunks = speechChunks($("#chapter-text").value);
+  if (!chapter || !chunks.length) return showToast("В главе пока нет текста для озвучивания.", true);
+  window.speechSynthesis.cancel();
+  const generation = ++speechGeneration;
+  const language = book.language === "en" ? "en-US" : "ru-RU";
+  let index = 0;
+  const voices = window.speechSynthesis.getVoices();
+  const voice = voices.find((item) => item.lang.toLowerCase() === language.toLowerCase())
+    || voices.find((item) => item.lang.toLowerCase().startsWith(language.slice(0, 2)));
+  $("#read-chapter").disabled = true;
+  $("#stop-reading").disabled = false;
+  $("#reading-status").textContent = `Озвучиваем главу «${chapter.title || "Без названия"}»…`;
+  const speakNext = () => {
+    if (generation !== speechGeneration) return;
+    if (index >= chunks.length) {
+      $("#read-chapter").disabled = false;
+      $("#stop-reading").disabled = true;
+      $("#reading-status").textContent = "Озвучивание завершено.";
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(chunks[index]);
+    utterance.lang = language;
+    utterance.rate = 1;
+    if (voice) utterance.voice = voice;
+    utterance.onend = () => {
+      if (generation !== speechGeneration) return;
+      index += 1;
+      speakNext();
+    };
+    utterance.onerror = (event) => {
+      if (generation !== speechGeneration || event.error === "canceled" || event.error === "interrupted") return;
+      stopChapterSpeech(false);
+      $("#reading-status").textContent = "Не удалось озвучить главу.";
+      showToast("Браузер не смог продолжить озвучивание.", true);
+    };
+    window.speechSynthesis.speak(utterance);
+  };
+  speakNext();
+}
+
+function compareChapterVersion() {
+  const book = getActiveBook();
+  const chapter = book?.chapters.find((item) => item.id === activeChapterId);
+  const version = chapter?.versions?.find((item) => item.id === $("#chapter-version-select").value);
+  if (!chapter || !version) return showToast("Выберите сохранённую версию главы.", true);
+  saveChapter(false);
+  $("#compare-version-heading").textContent = `${version.title} · ${new Date(version.createdAt).toLocaleString("ru-RU")}`;
+  $("#compare-current-heading").textContent = `${chapter.title || "Без названия"} · Сейчас`;
+  renderVersionDiff(version.text, $("#chapter-text").value);
+  $("#version-compare-dialog").showModal();
 }
 
 function saveChapterVersion(chapter, label) {
@@ -488,13 +1065,35 @@ function saveChapter(showMessage = true) {
   chapter.note = $("#chapter-note").value;
   book.updatedAt = Date.now();
   persist();
+  scheduleVersionSnapshot();
   updateEditorCount();
-  $("#save-status").textContent = `Сохранено в ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`;
+  if (cloudConflicts.has(book.id)) {
+    $("#save-status").textContent = "Книга изменена в другой вкладке. Выберите версию.";
+  } else {
+    $("#save-status").textContent = `Сохранено на устройстве · ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`;
+  }
   if (showMessage) showToast("Глава сохранена.");
 }
 
+function scheduleVersionSnapshot() {
+  if (versionSnapshotTimer || !$("#editor-view").classList.contains("active")) return;
+  versionSnapshotTimer = setTimeout(() => {
+    versionSnapshotTimer = null;
+    const book = getActiveBook();
+    const chapter = book?.chapters.find((item) => item.id === activeChapterId);
+    if (!book || !chapter || !saveChapterVersion(chapter, "Автоснимок")) return;
+    book.updatedAt = Date.now();
+    persist();
+    renderChapterVersions(chapter);
+    $("#save-status").textContent = "Автоснимок версии сохранён";
+  }, VERSION_SNAPSHOT_INTERVAL_MS);
+}
+
 function updateEditorCount() {
-  $("#editor-word-count").textContent = `${wordCount($("#chapter-text").value).toLocaleString("ru-RU")} слов`;
+  const words = wordCount($("#chapter-text").value);
+  const minutes = Math.ceil(words / 200);
+  const readingTime = words === 0 ? "0 мин чтения" : minutes < 2 ? "≈ 1 мин чтения" : `≈ ${minutes} мин чтения`;
+  $("#editor-word-count").textContent = `${words.toLocaleString("ru-RU")} слов · ${readingTime}`;
 }
 
 async function generateAllChapters() {
@@ -568,6 +1167,51 @@ async function writeChapter() {
   }
 }
 
+async function reviseSelection() {
+  const book = getActiveBook();
+  const chapter = book?.chapters.find((item) => item.id === activeChapterId);
+  const editor = $("#chapter-text");
+  if (!book || !chapter) return;
+  const start = editor.selectionStart;
+  const end = editor.selectionEnd;
+  if (start === end) return showToast("Сначала выделите фрагмент текста.", true);
+  const selectedText = editor.value.slice(start, end);
+  if (selectedText.length > 5000) return showToast("Выделите фрагмент короче 5 000 символов.", true);
+
+  saveChapterVersion(chapter, "Перед точечной правкой");
+  persist();
+  renderChapterVersions(chapter);
+  const button = $("#revise-selection");
+  const status = $("#generation-status");
+  button.disabled = true;
+  editor.disabled = true;
+  editor.setAttribute("aria-busy", "true");
+  status.hidden = false;
+  $("#generation-status-text").textContent = "Обрабатываем выделенный фрагмент…";
+  try {
+    const result = await apiGenerate("revise", book, chapter, {
+      selectedText,
+      revisionMode: $("#revision-mode").value
+    });
+    if (!result.text?.trim()) throw new Error("Сервис вернул пустой фрагмент.");
+    const replacement = result.text.trim();
+    editor.value = editor.value.slice(0, start) + replacement + editor.value.slice(end);
+    const cursor = start + replacement.length;
+    editor.setSelectionRange(cursor, cursor);
+    saveChapter(false);
+    $("#generation-status-text").textContent = "Фрагмент изменён и сохранён.";
+    showToast("Фрагмент изменён. Остальной текст главы не затронут.");
+  } catch (error) {
+    $("#generation-status-text").textContent = "Не удалось изменить фрагмент.";
+    showToast(error.message || "Не удалось изменить фрагмент.", true);
+  } finally {
+    editor.disabled = false;
+    editor.setAttribute("aria-busy", "false");
+    button.disabled = false;
+    setTimeout(() => { status.hidden = true; }, 2200);
+  }
+}
+
 function downloadText() {
   const book = getActiveBook();
   if (!book) return;
@@ -585,6 +1229,103 @@ function exportBackup() {
   };
   downloadBlob(JSON.stringify(backup, null, 2), "litera-backup.json", "application/json;charset=utf-8");
   showToast("Скачан JSON без шифрования — храните файл в надёжном месте.");
+}
+
+const BACKUP_KDF_ITERATIONS = 310_000;
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(value) {
+  if (typeof value !== "string" || value.length > 6_700_000) throw new Error("Повреждённый зашифрованный файл.");
+  const binary = atob(value);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+async function deriveBackupKey(passphrase, salt, usage) {
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(passphrase),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: BACKUP_KDF_ITERATIONS, hash: "SHA-256" },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    [usage]
+  );
+}
+
+async function exportEncryptedBackup() {
+  if (!crypto?.subtle) return showToast("Зашифрованные копии доступны только в безопасном контексте HTTPS.", true);
+  const passphrase = window.prompt("Придумайте фразу-пароль для копии (не менее 12 символов). Мы не храним её.");
+  if (passphrase === null) return;
+  if (passphrase.length < 12) return showToast("Фраза-пароль должна содержать не менее 12 символов.", true);
+  const confirmation = window.prompt("Повторите фразу-пароль. Потерянную фразу восстановить нельзя.");
+  if (confirmation === null) return;
+  if (passphrase !== confirmation) return showToast("Фразы-пароли не совпадают.", true);
+  try {
+    const backup = {
+      app: "Litera",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      books
+    };
+    const plain = new TextEncoder().encode(JSON.stringify(backup));
+    if (plain.length > 3_500_000) {
+      throw new Error("Копия слишком большая для зашифрованного файла. Экспортируйте отдельные книги.");
+    }
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveBackupKey(passphrase, salt, "encrypt");
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain);
+    const envelope = {
+      app: "Litera",
+      version: 2,
+      encrypted: true,
+      cipher: "AES-256-GCM",
+      kdf: "PBKDF2-SHA-256",
+      iterations: BACKUP_KDF_ITERATIONS,
+      salt: bytesToBase64(salt),
+      iv: bytesToBase64(iv),
+      ciphertext: bytesToBase64(new Uint8Array(ciphertext))
+    };
+    downloadBlob(JSON.stringify(envelope), "litera-encrypted-backup.json", "application/json;charset=utf-8");
+    showToast("Зашифрованная копия скачана. Храните фразу-пароль отдельно от файла.");
+  } catch (error) {
+    console.error("Could not encrypt the library backup.", error);
+    showToast(error.message || "Не удалось создать зашифрованную копию.", true);
+  }
+}
+
+async function decryptBackup(envelope) {
+  if (!crypto?.subtle) throw new Error("Расшифровка доступна только в безопасном контексте HTTPS.");
+  if (envelope?.app !== "Litera" || envelope.version !== 2 || envelope.encrypted !== true
+    || envelope.cipher !== "AES-256-GCM" || envelope.kdf !== "PBKDF2-SHA-256"
+    || envelope.iterations !== BACKUP_KDF_ITERATIONS) {
+    throw new Error("Формат зашифрованной копии не поддерживается.");
+  }
+  const salt = base64ToBytes(envelope.salt);
+  const iv = base64ToBytes(envelope.iv);
+  if (salt.length !== 16 || iv.length !== 12) throw new Error("Повреждённый зашифрованный файл.");
+  const passphrase = window.prompt("Введите фразу-пароль от резервной копии.");
+  if (passphrase === null) return null;
+  if (passphrase.length < 12) throw new Error("Фраза-пароль должна содержать не менее 12 символов.");
+  try {
+    const key = await deriveBackupKey(passphrase, salt, "decrypt");
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, base64ToBytes(envelope.ciphertext));
+    return JSON.parse(new TextDecoder().decode(plain));
+  } catch {
+    throw new Error("Не удалось расшифровать копию. Проверьте фразу-пароль и целостность файла.");
+  }
 }
 
 function normalizeImportedBook(book) {
@@ -646,7 +1387,8 @@ function normalizeImportedBook(book) {
     planApproved: Boolean(book.planApproved),
     planEdited: Boolean(book.planEdited),
     createdAt: timestamp(book.createdAt),
-    updatedAt: timestamp(book.updatedAt)
+    updatedAt: timestamp(book.updatedAt),
+    deletedAt: book.deletedAt ? timestamp(book.deletedAt) : null
   };
 }
 
@@ -657,7 +1399,11 @@ async function importBackup(file) {
     return;
   }
   try {
-    const backup = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+    let backup = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+    if (backup?.encrypted === true) {
+      backup = await decryptBackup(backup);
+      if (!backup) return;
+    }
     if (backup?.app !== "Litera" || backup.version !== 1 || !Array.isArray(backup.books) || backup.books.length > 200) {
       throw new Error("Формат резервной копии не поддерживается.");
     }
@@ -674,8 +1420,19 @@ async function importBackup(file) {
         book,
         updated_at: new Date(book.updatedAt || Date.now()).toISOString()
       }));
-      const { error } = await cloudClient.from("books").upsert(rows);
-      if (error) throw new Error(`Не удалось импортировать книги в Supabase: ${error.message}`);
+      const { data: savedRows, error } = await cloudClient.from("books")
+        .upsert(rows)
+        .select("id,updated_at");
+      if (error) {
+        console.error("Could not import books to Supabase.", error);
+        throw new Error("Не удалось синхронизировать резервную копию с облаком.");
+      }
+      if (!savedRows || savedRows.length !== rows.length) {
+        throw new Error("Не удалось подтвердить синхронизацию резервной копии с облаком.");
+      }
+      for (const row of savedRows) {
+        cloudBookVersions.set(row.id, row.updated_at);
+      }
     }
     books = nextBooks;
     try {
@@ -708,50 +1465,79 @@ function downloadBlob(content, filename, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function downloadPdf() {
+async function exportBook(format) {
   const book = getActiveBook();
   if (!book) return;
   if (!book.chapters.some((chapter) => chapter.text?.trim())) {
     showToast("Сначала напишите хотя бы одну главу.", true);
     return;
   }
-  const button = $("#download-book");
+  const config = {
+    pdf: { button: $("#download-book"), label: "PDF", path: "pdf" },
+    epub: { button: $("#download-epub"), label: "EPUB", path: "epub" },
+    docx: { button: $("#download-docx"), label: "DOCX", path: "docx" }
+  }[format];
+  if (!config) return;
+  const { button, label, path } = config;
   button.disabled = true;
-  button.textContent = "Создаём PDF…";
+  button.textContent = `Создаём ${label}…`;
   try {
     const headers = { "Content-Type": "application/json" };
     const accessToken = await getAccessToken();
     if (accessToken) headers.Authorization = "Bearer " + accessToken;
-    const response = await fetch("/api/export/pdf", {
+    const response = await fetch(`/api/export/${path}`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ book })
+      body: JSON.stringify({
+        book: format === "pdf" ? { ...book, pdfTheme: $("#pdf-theme").value } : book
+      })
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
-      throw new Error(error.error || `Не удалось создать PDF (${response.status}).`);
+      throw new Error(error.error || `Не удалось создать ${label} (${response.status}).`);
     }
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${safeFilename(book.title)}.pdf`;
+    link.download = `${safeFilename(book.title)}.${path}`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast("PDF готов и скачивается.");
+    showToast(`${label} готов и скачивается.`);
   } catch (error) {
     showToast(error.message, true);
   } finally {
     button.disabled = false;
-    button.textContent = "Скачать PDF";
+    button.textContent = format === "pdf" ? "Скачать PDF" : `Экспорт ${label}`;
   }
 }
 
+const downloadPdf = () => exportBook("pdf");
+
 async function signIn(email, password, createAccount = false) {
-  if (!cloudClient) return showToast("Supabase не настроен для этого сайта.", true);
+  if (!cloudClient) return showToast("Вход временно недоступен. Попробуйте позже.", true);
+  if (createAccount && password.length < 10) {
+    return showToast("Пароль должен содержать не менее 10 символов.", true);
+  }
   const method = createAccount ? "signUp" : "signInWithPassword";
-  const { data, error } = await cloudClient.auth[method]({ email, password });
-  if (error) return showToast(error.message, true);
+  let data;
+  let error;
+  try {
+    ({ data, error } = await cloudClient.auth[method]({ email, password }));
+  } catch (requestError) {
+    console.error("Authentication request failed.", requestError);
+    return showToast(
+      createAccount ? "Не удалось создать аккаунт. Попробуйте позже." : "Неверная почта или пароль.",
+      true
+    );
+  }
+  if (error) {
+    console.error("Authentication request failed.", error);
+    return showToast(
+      createAccount ? "Не удалось создать аккаунт. Проверьте данные и попробуйте ещё раз." : "Неверная почта или пароль.",
+      true
+    );
+  }
   if (createAccount && !data.session) {
     $("#auth-note").textContent = "Аккаунт создан. Подтвердите адрес по письму, затем войдите.";
   } else {
@@ -770,6 +1556,7 @@ async function handleCloudSession(session) {
     books = [];
     storageKey = STORAGE_KEY;
     $("#sign-out").hidden = true;
+    $("#delete-account").hidden = true;
     $("#storage-status").textContent = cloudEnabled ? "Войдите для доступа к библиотеке." : "Книги хранятся в этом браузере.";
     renderLibrary();
     if (cloudEnabled) setView("auth", "Вход");
@@ -785,17 +1572,35 @@ async function handleCloudSession(session) {
   cloudUserId = userId;
   storageKey = `${STORAGE_KEY}.${userId}`;
   $("#sign-out").hidden = false;
+  $("#delete-account").hidden = false;
   $("#storage-status").textContent = "Загружаем библиотеку Supabase…";
   setView("library");
-  const { data, error } = await cloudClient.from("books").select("book").order("updated_at", { ascending: false });
+  const cachedBooks = loadBooks();
+  const { data, error } = await cloudClient.from("books").select("id,book,updated_at").order("updated_at", { ascending: false });
   if (error) {
-    books = [];
     renderLibrary();
-    $("#storage-status").textContent = "Ошибка подключения к Supabase.";
-    showToast(`Не удалось загрузить книги из Supabase: ${error.message}`, true);
+    $("#storage-status").textContent = "Облако недоступно; показываем сохранённую копию этого устройства.";
+    console.error("Could not load books from Supabase.", error);
+    showToast("Не удалось подключиться к облаку. Локальная библиотека сохранена.", true);
     return;
   }
-  books = (data || []).map((row) => row.book).filter((book) => book && typeof book === "object");
+  const mergedBooks = new Map((data || [])
+    .filter((row) => row.book && typeof row.book === "object")
+    .map((row) => [row.id, { book: row.book, updatedAt: Date.parse(row.updated_at) || 0 }]));
+  cloudBookVersions.clear();
+  for (const row of data || []) {
+    if (row.id && row.updated_at) cloudBookVersions.set(row.id, row.updated_at);
+  }
+  const localDrafts = [];
+  for (const book of cachedBooks) {
+    const remote = mergedBooks.get(book.id);
+    if (!remote || Number(book.updatedAt || 0) > remote.updatedAt) {
+      mergedBooks.set(book.id, { book, updatedAt: Number(book.updatedAt || 0) });
+      localDrafts.push(book);
+    }
+  }
+  books = [...mergedBooks.values()].map(({ book }) => book);
+  await purgeExpiredBooks();
   try {
     localStorage.setItem(storageKey, JSON.stringify(books));
   } catch {
@@ -803,28 +1608,69 @@ async function handleCloudSession(session) {
   }
   $("#storage-status").textContent = `Библиотека Supabase · ${session.user.email || "аккаунт"}`;
   renderLibrary();
+  for (const book of localDrafts) await saveCloudBook(book);
 }
 
 async function deleteCloudBook(bookId) {
   if (!cloudClient || !cloudUserId) return true;
   try {
-    const { error } = await cloudClient.from("books").delete().eq("id", bookId);
+    const { error } = await cloudClient.from("books").delete().eq("id", bookId).eq("owner", cloudUserId);
     if (error) throw error;
+    cloudBookVersions.delete(bookId);
+    cloudConflicts.delete(bookId);
     return true;
   } catch (error) {
-    showToast(`Не удалось удалить книгу из Supabase: ${error.message || error}`, true);
+    console.error("Could not permanently delete book from Supabase.", error);
+    showToast("Не удалось окончательно удалить книгу из облака.", true);
     return false;
+  }
+}
+
+async function handleTrashAction(action, bookId) {
+  const book = books.find((item) => item.id === bookId && item.deletedAt);
+  if (!book) return;
+  if (action === "restore") {
+    book.deletedAt = null;
+    book.updatedAt = Date.now();
+    clearTimeout(cloudSaveTimer);
+    activeBookId = book.id;
+    persist();
+    clearTimeout(cloudSaveTimer);
+    const synced = await saveCloudBook(book);
+    activeBookId = null;
+    renderLibrary();
+    showToast(synced ? "Книга восстановлена." : "Книга восстановлена на этом устройстве; синхронизация не выполнена.", !synced);
+    return;
+  }
+  if (action !== "delete" || !window.confirm(`Удалить «${book.title}» навсегда? Это действие нельзя отменить.`)) return;
+  if (!(await deleteCloudBook(bookId))) return;
+  books = books.filter((item) => item.id !== bookId);
+  persist();
+  renderLibrary();
+  showToast("Книга удалена навсегда.");
+}
+
+async function purgeExpiredBooks() {
+  const expired = books.filter((book) => book.deletedAt && Date.now() - Number(book.deletedAt) >= TRASH_RETENTION_MS);
+  for (const book of expired) {
+    if (await deleteCloudBook(book.id)) books = books.filter((item) => item.id !== book.id);
+  }
+  if (expired.length) {
+    try { localStorage.setItem(storageKey, JSON.stringify(books)); }
+    catch { showToast("Не удалось обновить локальный кеш после очистки корзины.", true); }
   }
 }
 
 function bindEvents() {
   const showCreate = (genre) => {
     $("#brief-form").reset();
+    $("#brief-form").querySelectorAll("details").forEach((details) => { details.open = false; });
     configureCreationFormat("novel");
     if (genre) $("#book-genre").value = genre;
     setView("create");
   };
   $("#nav-library").addEventListener("click", () => { renderLibrary(); setView("library"); });
+  $("#retry-service").addEventListener("click", () => { void initializeApp(); });
   $("#nav-create").addEventListener("click", showCreate);
   $("#top-create").addEventListener("click", showCreate);
   $("#empty-create").addEventListener("click", showCreate);
@@ -837,6 +1683,33 @@ function bindEvents() {
   $("#library-search").addEventListener("input", renderLibrary);
   $("#library-genre").addEventListener("change", renderLibrary);
   $("#library-sort").addEventListener("change", renderLibrary);
+  $("#daily-goal-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = $("#daily-writing-goal");
+    if (!input.reportValidity()) return;
+    const goal = Number(input.value);
+    if (!Number.isInteger(goal) || goal < MIN_DAILY_WRITING_GOAL || goal > MAX_DAILY_WRITING_GOAL) {
+      input.setCustomValidity(`Введите число от ${MIN_DAILY_WRITING_GOAL} до ${MAX_DAILY_WRITING_GOAL}, кратное 100.`);
+      input.reportValidity();
+      input.setCustomValidity("");
+      return;
+    }
+    const previousGoal = dailyWritingState.goal;
+    dailyWritingState.goal = goal;
+    const saved = saveDailyWritingState(dailyWritingState);
+    if (!saved) dailyWritingState.goal = previousGoal;
+    const totalWords = books.filter((book) => !book.deletedAt).reduce((sum, book) => sum + chaptersFor(book)
+      .reduce((chapterSum, chapter) => chapterSum + wordCount(chapter?.text || ""), 0), 0);
+    renderDailyWritingGoal(totalWords);
+    if (saved) showToast("Дневная цель сохранена.");
+  });
+  window.addEventListener("online", () => { void syncPendingCloudBooks(); });
+  $("#keep-local-version").addEventListener("click", () => resolveCloudConflict(false));
+  $("#load-cloud-version").addEventListener("click", () => resolveCloudConflict(true));
+  $("#trash-list").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-trash-action]");
+    if (button) void handleTrashAction(button.dataset.trashAction, button.dataset.bookId);
+  });
   $("#back-library").addEventListener("click", () => { renderLibrary(); setView("library"); });
   $("#book-back").addEventListener("click", () => { renderLibrary(); setView("library"); });
   $("#book-characters-edit").addEventListener("input", saveBookNotes);
@@ -846,6 +1719,7 @@ function bindEvents() {
   $("#editor-back").addEventListener("click", () => { saveChapter(false); renderBook(); setView("book"); });
   $("#brief-form").addEventListener("submit", (event) => { event.preventDefault(); createBook(event.currentTarget); });
   $("#export-backup").addEventListener("click", exportBackup);
+  $("#export-encrypted-backup").addEventListener("click", () => { void exportEncryptedBackup(); });
   $("#import-backup").addEventListener("click", () => $("#backup-file").click());
   $("#backup-file").addEventListener("change", (event) => {
     void importBackup(event.target.files[0]);
@@ -882,7 +1756,8 @@ function bindEvents() {
       $("#auth-note").textContent = "Если аккаунт с таким адресом существует, на почту отправлена ссылка для сброса пароля.";
       showToast("Проверьте почту и откройте ссылку для сброса пароля.");
     } catch (error) {
-      showToast(`Не удалось отправить ссылку: ${error.message || error}`, true);
+      console.error("Password recovery request failed.", error);
+      showToast("Не удалось отправить ссылку. Попробуйте позже.", true);
     }
   });
   $("#recovery-update-form").addEventListener("submit", async (event) => {
@@ -915,8 +1790,56 @@ function bindEvents() {
   });
   $("#sign-out").addEventListener("click", async () => {
     if (!cloudClient) return;
+    clearTimeout(cloudRetryTimer);
     const { error } = await cloudClient.auth.signOut();
     if (error) showToast(`Не удалось выйти: ${error.message}`, true);
+  });
+  $("#delete-account").addEventListener("click", async () => {
+    const email = cloudSession?.user?.email;
+    if (!cloudClient || !cloudUserId || !accountDeletionEnabled || !email) {
+      showToast("Удаление аккаунта сейчас недоступно.", true);
+      return;
+    }
+    if (!window.confirm(`Удалить аккаунт ${email} и все его книги? Это действие нельзя отменить.`)) return;
+    if (window.prompt(`Для подтверждения введите адрес аккаунта: ${email}`) !== email) {
+      showToast("Адрес не совпал. Аккаунт не удалён.", true);
+      return;
+    }
+    const button = $("#delete-account");
+    button.disabled = true;
+    try {
+      const accessToken = await getAccessToken();
+      const response = await fetch("/api/account", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `Ошибка удаления аккаунта (${response.status}).`);
+      }
+      let localCacheCleared = true;
+      try {
+        localStorage.removeItem(storageKey);
+        localStorage.removeItem(dailyWritingStorageKey());
+      } catch (error) {
+        localCacheCleared = false;
+        console.error("Could not clear the local book cache after account deletion.", error);
+      }
+      const { error: signOutError } = await cloudClient.auth.signOut({ scope: "local" });
+      if (signOutError) {
+        console.error("Could not clear the local session after account deletion.", signOutError);
+        showToast("Аккаунт удалён, но локальный сеанс не завершился. Перезагрузите страницу.", true);
+        return;
+      }
+      showToast(localCacheCleared
+        ? "Аккаунт и связанные книги удалены."
+        : "Аккаунт удалён, но локальный кеш не очистился. Очистите данные сайта в браузере.", !localCacheCleared);
+    } catch (error) {
+      console.error("Account deletion failed.", error);
+      showToast(error.message || "Не удалось удалить аккаунт.", true);
+    } finally {
+      button.disabled = false;
+    }
   });
   $("#approve-plan").addEventListener("click", () => {
     const book = getActiveBook();
@@ -953,47 +1876,94 @@ function bindEvents() {
     showToast("Снимок главы сохранён.");
   });
   $("#restore-version").addEventListener("click", restoreChapterVersion);
+  $("#compare-version").addEventListener("click", compareChapterVersion);
+  $("#close-version-compare").addEventListener("click", () => $("#version-compare-dialog").close());
   $("#chapter-text").addEventListener("input", () => { updateEditorCount(); saveChapter(false); });
   $("#editor-title").addEventListener("input", () => saveChapter(false));
   $("#chapter-note").addEventListener("input", () => saveChapter(false));
   $("#regenerate-chapter").addEventListener("click", writeChapter);
+  $("#revise-selection").addEventListener("click", () => { void reviseSelection(); });
+  $("#read-chapter").addEventListener("click", readChapterAloud);
+  $("#stop-reading").addEventListener("click", () => stopChapterSpeech());
   $("#generate-all").addEventListener("click", generateAllChapters);
   $("#download-book").addEventListener("click", downloadPdf);
+  $("#download-epub").addEventListener("click", () => { void exportBook("epub"); });
+  $("#download-docx").addEventListener("click", () => { void exportBook("docx"); });
   $("#export-text").addEventListener("click", downloadText);
+  $("#check-consistency").addEventListener("click", () => { void checkBookConsistency(); });
+  $("#close-consistency-report").addEventListener("click", () => $("#consistency-report-dialog").close());
+  $("#share-book").addEventListener("click", () => {
+    $("#share-dialog-status").textContent = "";
+    $("#share-link-result").hidden = true;
+    $("#share-url").value = "";
+    $("#share-dialog").showModal();
+  });
+  $("#share-form").addEventListener("submit", createBookShare);
+  $("#cancel-share").addEventListener("click", () => $("#share-dialog").close());
+  $("#copy-share-url").addEventListener("click", async () => {
+    const input = $("#share-url");
+    try {
+      await navigator.clipboard.writeText(input.value);
+      $("#share-dialog-status").textContent = "Ссылка скопирована.";
+    } catch (error) {
+      console.error("Could not copy the share link.", error);
+      input.focus();
+      input.select();
+      $("#share-dialog-status").textContent = "Не удалось скопировать автоматически. Выделите ссылку и скопируйте её вручную.";
+    }
+  });
+  $("#revoke-share").addEventListener("click", () => { void revokeBookShare(); });
   $("#delete-book").addEventListener("click", () => { $("#confirm-modal").hidden = false; });
   $("#cancel-delete").addEventListener("click", () => { $("#confirm-modal").hidden = true; });
   $("#confirm-modal").addEventListener("click", (event) => { if (event.target === $("#confirm-modal")) $("#confirm-modal").hidden = true; });
   $("#confirm-delete").addEventListener("click", async () => {
-    const deletedBookId = activeBookId;
+    const book = getActiveBook();
+    if (!book) return;
+    book.deletedAt = Date.now();
+    book.updatedAt = Date.now();
     clearTimeout(cloudSaveTimer);
-    if (!(await deleteCloudBook(deletedBookId))) return;
-    books = books.filter((book) => book.id !== deletedBookId);
-    activeBookId = null;
     persist();
+    clearTimeout(cloudSaveTimer);
+    const synced = await saveCloudBook(book);
+    activeBookId = null;
     $("#confirm-modal").hidden = true;
     renderLibrary();
     setView("library");
-    showToast("Книга удалена.");
+    showToast(synced ? "Книга перемещена в корзину." : "Книга сохранена в корзине на этом устройстве; облачная синхронизация не выполнена.", !synced);
   });
 }
 
 async function initializeApp() {
+  if (initializationInProgress) return;
+  initializationInProgress = true;
+  $("#retry-service").hidden = true;
   try {
-    const response = await fetch("/api/config");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    let response;
+    try {
+      response = await fetch("/api/config", { signal: controller.signal });
+    } finally {
+      clearTimeout(timeout);
+    }
     if (!response.ok) throw new Error(`Ошибка конфигурации сайта (${response.status}).`);
     const config = await response.json();
     $("#api-dot").classList.toggle("ready", Boolean(config.providerConfigured));
     $("#api-dot").classList.toggle("offline", !config.providerConfigured);
     $("#api-status").textContent = config.providerConfigured
       ? `LLM: ${config.provider}`
-      : `${config.provider}: проверьте настройки`;
-    if (config.providerError) showToast(config.providerError, true);
+      : "Генерация временно недоступна";
 
     cloudEnabled = Boolean(config.supabaseUrl || config.supabaseAnonKey);
+    accountDeletionEnabled = Boolean(config.accountDeletionEnabled);
+    $("#delete-account").disabled = !accountDeletionEnabled;
+    $("#delete-account").title = accountDeletionEnabled
+      ? "Удалить аккаунт и все связанные книги"
+      : "Удаление будет доступно после настройки серверного ключа Supabase";
     if (cloudEnabled) {
       if (!config.supabaseUrl || !config.supabaseAnonKey) {
-        $("#auth-note").textContent = "Supabase настроен не полностью: задайте URL проекта и anon key.";
-        $("#storage-status").textContent = "Ошибка конфигурации Supabase.";
+        $("#auth-note").textContent = "Вход временно недоступен. Попробуйте позже.";
+        $("#storage-status").textContent = "Хранилище временно недоступно.";
         setView("auth", "Вход");
         return;
       }
@@ -1032,19 +2002,36 @@ async function initializeApp() {
       cloudEnabled = false;
       storageKey = STORAGE_KEY;
       books = loadBooks();
+      await purgeExpiredBooks();
       $("#storage-status").textContent = "Книги хранятся в этом браузере.";
       $("#sign-out").hidden = true;
       renderLibrary();
       setView("library");
     }
   } catch (error) {
+    console.error("Litera initialization failed.", error);
     $("#api-dot").classList.add("offline");
-    $("#api-status").textContent = "Сервер не запущен";
-    $("#storage-status").textContent = "Не удалось подключиться к серверу.";
-    showToast(error.message || "Не удалось загрузить конфигурацию сайта.", true);
+    const wakingUp = error.name === "AbortError" || error instanceof TypeError;
+    $("#api-status").textContent = wakingUp ? "Сервис запускается" : "Сервис временно недоступен";
+    $("#storage-status").textContent = "Показана локальная библиотека этого устройства. Облачные книги доступны после входа и восстановления соединения.";
+    $("#retry-service").hidden = false;
+    renderLibrary();
+    setView("library");
+    showToast(wakingUp ? "Сервис просыпается. Повторите подключение через минуту." : "Не удалось подключиться к сервису. Попробуйте позже.", true);
+  } finally {
+    initializationInProgress = false;
   }
 }
 
 bindEvents();
-renderLibrary();
-void initializeApp();
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("/service-worker.js").catch((error) => {
+    console.error("Could not register the offline app shell.", error);
+  });
+}
+if (sharedBookToken) {
+  void loadSharedBook(sharedBookToken);
+} else {
+  renderLibrary();
+  void initializeApp();
+}

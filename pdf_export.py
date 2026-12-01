@@ -93,7 +93,13 @@ def _draw_page(canvas, document):
     canvas.restoreState()
 
 
-def _cover_palette(genre):
+def _cover_palette(genre, theme="genre"):
+    themes = {
+        "classic": ("#EFE5D2", "#C7A875", "#4C3928"),
+        "monochrome": ("#181818", "#444444", "#F0F0F0"),
+    }
+    if theme in themes:
+        return themes[theme]
     palettes = {
         "романтика": ("#19040F", "#7D3D51", "#D99AAD"),
         "фэнтези": ("#07121F", "#365C78", "#C6B783"),
@@ -105,9 +111,9 @@ def _cover_palette(genre):
     return palettes.get(str(genre).lower(), ("#0D0B17", "#45415F", "#C9B6D7"))
 
 
-def make_cover_background(genre, title):
+def make_cover_background(genre, title, theme="genre"):
     width, height = 900, 1273
-    base, glow, accent = _cover_palette(genre)
+    base, glow, accent = _cover_palette(genre, theme)
     base_rgb = tuple(int(base[i:i + 2], 16) for i in (1, 3, 5))
     glow_rgb = tuple(int(glow[i:i + 2], 16) for i in (1, 3, 5))
     accent_rgb = tuple(int(accent[i:i + 2], 16) for i in (1, 3, 5))
@@ -169,14 +175,15 @@ def make_cover_background(genre, title):
 
 
 class CoverArtwork(Flowable):
-    def __init__(self, title, author, genre):
+    def __init__(self, title, author, genre, theme="genre"):
         super().__init__()
         self.width, self.height = A4
         self.title = title
         self.author = author
         self.genre = genre
-        self.background = make_cover_background(genre, title)
-        self.accent = colors.HexColor(_cover_palette(genre)[2])
+        self.background = make_cover_background(genre, title, theme)
+        self.accent = colors.HexColor(_cover_palette(genre, theme)[2])
+        self.title_color = colors.HexColor("#302A24" if theme == "classic" else "#F8EDF0")
 
     def _draw_tracked_centered(self, text, y, font_size, tracking, color):
         canvas = self.canv
@@ -234,7 +241,7 @@ class CoverArtwork(Flowable):
         title_lines = self._title_lines()
         leading = 48
         base_y += (len(title_lines) - 1) * leading / 2
-        title_color = colors.HexColor("#F8EDF0")
+        title_color = self.title_color
         for index, (line, font_size, style) in enumerate(title_lines):
             y = base_y - index * leading
             text_width = pdfmetrics.stringWidth(line, SERIF_FONT, font_size)
@@ -290,6 +297,9 @@ def make_book_pdf(book):
     register_book_font()
     title = str(book.get("title") or "Без названия")[:200]
     author = str(book.get("author") or "Автор")[:120]
+    pdf_theme = str(book.get("pdfTheme") or "genre")
+    if pdf_theme not in {"genre", "classic", "monochrome"}:
+        raise ValueError("Неизвестная тема PDF.")
     contents_title = "Contents" if book.get("language") == "en" else "Содержание"
     chapters = book.get("chapters")
     if not isinstance(chapters, list):
@@ -376,6 +386,7 @@ def make_book_pdf(book):
         title,
         author,
         str(book.get("genre") or "Другое"),
+        pdf_theme,
     )
     story = [
         cover,

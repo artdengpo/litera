@@ -5,7 +5,7 @@ services:
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python server.py
-    healthCheckPath: /api/config
+    healthCheckPath: /health
     envVars:
       - key: LLM_PROVIDER
         value: GIGACHAT
@@ -24,4 +24,6 @@ services:
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false

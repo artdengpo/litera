@@ -4,6 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#171922">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="description" content="Превратите идею в план глав, рукопись и книгу в PDF. Литера помогает писать истории по главам и хранить их в личной библиотеке.">
+  <link rel="canonical" href="https://litera-book-maker-9hsm.onrender.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:title" content="Литера — ваша мастерская книг">
+  <meta property="og:description" content="От первой идеи — к плану глав, рукописи и книге, которую можно сохранить.">
+  <meta property="og:url" content="https://litera-book-maker-9hsm.onrender.com/">
+  <meta property="og:image" content="https://litera-book-maker-9hsm.onrender.com/assets/visuals/hero-library.webp">
+  <meta property="og:image:alt" content="Литера — мастерская для создания книг">
+  <meta property="og:image:type" content="image/webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Литера — ваша мастерская книг">
+  <meta name="twitter:description" content="От первой идеи — к плану глав, рукописи и книге, которую можно сохранить.">
+  <meta name="twitter:image" content="https://litera-book-maker-9hsm.onrender.com/assets/visuals/hero-library.webp">
   <title>Литера — ваша мастерская книг</title>
   <link rel="icon" type="image/svg+xml" href="/assets/visuals/litera-mark.svg">
   <link rel="icon" type="image/png" sizes="128x128" href="/assets/visuals/litera-mark.png">
@@ -12,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -28,20 +43,29 @@
       <div class="sidebar-bottom">
         <div class="api-indicator"><span class="status-dot" id="api-dot"></span><span id="api-status">Проверяем генератор…</span></div>
         <p id="storage-status">Подключаем хранилище…</p>
+        <button class="auth-link retry-service" id="retry-service" type="button" hidden>Повторить подключение</button>
       </div>
     </aside>
 
     <main class="main-content">
       <header class="topbar">
         <div class="breadcrumbs"><span>Мастерская</span><span class="crumb-separator">/</span><strong id="breadcrumb-current">Мои книги</strong></div>
-        <div class="topbar-actions"><button class="button button-secondary button-small" id="sign-out" type="button" hidden>Выйти</button><button class="button button-primary button-small" id="top-create" type="button"><span>＋</span> Создать книгу</button></div>
+        <div class="topbar-actions"><button class="button button-danger button-small" id="delete-account" type="button" hidden>Удалить аккаунт</button><button class="button button-secondary button-small" id="sign-out" type="button" hidden>Выйти</button><button class="button button-primary button-small" id="top-create" type="button"><span>＋</span> Создать книгу</button></div>
       </header>
 
       <section class="view" id="auth-view">
         <div class="auth-card">
           <p class="eyebrow">ВАША БИБЛИОТЕКА</p>
           <h1>Войдите в <em>мастерскую.</em></h1>
-          <p class="auth-copy">Книги будут сохранены в вашей базе Supabase и доступны с любого устройства.</p>
+          <p class="auth-copy">Создайте план глав, напишите рукопись и сохраните её в PDF. Книги хранятся в Supabase, а данные для генерации передаются выбранному ИИ-провайдеру.</p>
+          <details class="creative-tools sample-preview">
+            <summary>Посмотреть пример главы</summary>
+            <div class="creative-tools-body sample-chapter">
+              <h2>Письмо из старого дома</h2>
+              <p>Когда Лида вернулась в дом у станции, на подоконнике лежал конверт. Бумага выцвела, но её имя было написано знакомым почерком.</p>
+              <p>Поезд за окном ушёл, оставив тишину. Лида не стала вскрывать письмо сразу: сначала проверила, заперта ли входная дверь.</p>
+            </div>
+          </details>
           <form id="auth-form">
             <label class="field-label" for="auth-email">Электронная почта</label>
             <input id="auth-email" type="email" autocomplete="email" required placeholder="you@example.com">
@@ -61,18 +85,18 @@
             <h2>Новый пароль</h2>
             <p class="auth-copy">Придумайте новый пароль для своей библиотеки.</p>
             <label class="field-label" for="new-password">Новый пароль</label>
-            <input id="new-password" type="password" autocomplete="new-password" minlength="8" required placeholder="Не менее 8 символов">
+            <input id="new-password" type="password" autocomplete="new-password" minlength="10" required placeholder="Не менее 10 символов">
             <label class="field-label" for="confirm-password">Повторите пароль</label>
-            <input id="confirm-password" type="password" autocomplete="new-password" minlength="8" required placeholder="Повторите новый пароль">
+            <input id="confirm-password" type="password" autocomplete="new-password" minlength="10" required placeholder="Повторите новый пароль">
             <div class="auth-actions"><button class="button button-primary" type="submit">Сохранить пароль</button></div>
           </form>
-          <p class="auth-note" id="auth-note">Нужны URL и anon key проекта Supabase в настройках окружения сайта.</p>
+          <p class="auth-note" id="auth-note">Библиотека временно недоступна. Попробуйте позже.</p>
         </div>
       </section>
 
       <section class="view active" id="library-view">
         <section class="library-hero" aria-label="Создание вашей книги">
-          <img class="hero-photo" src="/assets/visuals/hero-library.jpg" alt="" fetchpriority="high">
+          <img class="hero-photo" src="/assets/visuals/hero-library.webp" alt="" width="1200" height="733" fetchpriority="high">
           <div class="hero-scrim"></div>
           <div class="hero-copy">
             <p class="eyebrow"><span class="hero-spark">✦</span> ВАША ЛИЧНАЯ КНИЖНАЯ МАСТЕРСКАЯ</p>
@@ -100,22 +124,22 @@
           </div>
           <div class="genre-tiles">
             <button class="genre-tile genre-tile-romance" type="button" data-genre="Романтика">
-              <img src="/assets/visuals/genre-romance.jpg" alt="" loading="lazy"><span>Романтика</span><i>01</i>
+              <img src="/assets/visuals/genre-romance.webp" alt="" width="900" height="700" loading="lazy"><span>Романтика</span><i aria-hidden="true">01</i>
             </button>
             <button class="genre-tile genre-tile-fantasy" type="button" data-genre="Фэнтези">
-              <img src="/assets/visuals/genre-fantasy.jpg" alt="" loading="lazy"><span>Фэнтези</span><i>02</i>
+              <img src="/assets/visuals/genre-fantasy.webp" alt="" width="900" height="700" loading="lazy"><span>Фэнтези</span><i aria-hidden="true">02</i>
             </button>
             <button class="genre-tile genre-tile-horror" type="button" data-genre="Мистика и хоррор">
-              <img src="/assets/visuals/genre-horror.jpg" alt="" loading="lazy"><span>Мистика</span><i>03</i>
+              <img src="/assets/visuals/genre-horror.webp" alt="" width="900" height="700" loading="lazy"><span>Мистика</span><i aria-hidden="true">03</i>
             </button>
             <button class="genre-tile genre-tile-detective" type="button" data-genre="Детектив">
-              <img src="/assets/visuals/genre-detective.jpg" alt="" loading="lazy"><span>Детектив</span><i>04</i>
+              <img src="/assets/visuals/genre-detective.webp" alt="" width="900" height="700" loading="lazy"><span>Детектив</span><i aria-hidden="true">04</i>
             </button>
             <button class="genre-tile genre-tile-adventure" type="button" data-genre="Приключения">
-              <img src="/assets/visuals/genre-adventure.jpg" alt="" loading="lazy"><span>Приключения</span><i>05</i>
+              <img src="/assets/visuals/genre-adventure.webp" alt="" width="900" height="700" loading="lazy"><span>Приключения</span><i aria-hidden="true">05</i>
             </button>
             <button class="genre-tile genre-tile-drama" type="button" data-genre="Драма">
-              <img src="/assets/visuals/genre-drama.jpg" alt="" loading="lazy"><span>Драма</span><i>06</i>
+              <img src="/assets/visuals/genre-drama.webp" alt="" width="900" height="700" loading="lazy"><span>Драма</span><i aria-hidden="true">06</i>
             </button>
           </div>
         </section>
@@ -138,12 +162,30 @@
           </div>
         </section>
 
+        <section class="daily-goal-card" aria-labelledby="daily-goal-title">
+          <div class="daily-goal-copy">
+            <p class="eyebrow">ВАШ РИТМ ПИСЬМА</p>
+            <h2 id="daily-goal-title">Цель на сегодня</h2>
+            <p id="daily-goal-status" role="status" aria-live="polite">Загрузка прогресса…</p>
+            <progress id="daily-goal-progress" max="500" value="0" aria-label="Прогресс дневной цели"></progress>
+          </div>
+          <form class="daily-goal-form" id="daily-goal-form">
+            <label for="daily-writing-goal">Цель, слов в день</label>
+            <div>
+              <input id="daily-writing-goal" name="goal" type="number" min="100" max="10000" step="100" required>
+              <button class="button button-secondary button-small" type="submit">Сохранить</button>
+            </div>
+            <small>Прогресс — прирост объёма рукописей на этом устройстве с начала дня.</small>
+          </form>
+        </section>
+
         <div class="library-toolbar">
           <div><h2>Мои проекты</h2><span class="project-count" id="project-count">0 книг</span></div>
           <div class="library-toolbar-actions">
             <button class="button button-secondary" id="export-backup" type="button">Экспорт библиотеки</button>
+            <button class="button button-secondary" id="export-encrypted-backup" type="button">Зашифрованная копия</button>
             <button class="button button-secondary" id="import-backup" type="button">Импорт копии</button>
-            <input id="backup-file" type="file" accept="application/json,.json" hidden>
+            <input id="backup-file" type="file" accept="application/json,.json" aria-label="Файл резервной копии библиотеки" hidden>
             <button class="button button-primary" id="empty-create" type="button">＋ Новая книга</button>
           </div>
         </div>
@@ -171,6 +213,14 @@
           </select>
         </div>
         <div class="book-grid" id="book-grid"></div>
+        <details class="creative-tools trash-section" id="trash-section">
+          <summary>Корзина <span id="trash-count">0</span></summary>
+          <div class="creative-tools-body">
+            <p class="field-hint">Удалённые книги можно восстановить в течение 30 дней.</p>
+            <div id="trash-list"></div>
+            <p class="field-hint" id="trash-empty">Корзина пуста.</p>
+          </div>
+        </details>
         <div class="library-no-results" id="library-no-results" hidden>
           <span aria-hidden="true">⌕</span>
           <p>В библиотеке ничего не найдено</p>
@@ -190,7 +240,7 @@
           <p class="eyebrow">НОВАЯ ИСТОРИЯ</p>
           <h1>С чего начинается <em>ваша книга?</em></h1>
           <div class="literary-divider" aria-hidden="true"><span></span><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 14.2 9.8 20.5 12l-6.3 2.2L12 20.5l-2.2-6.3L3.5 12l6.3-2.2L12 3.5Z"/></svg><span></span></div>
-          <p>Расскажите самое важное. Остальные детали можно оставить нам.</p>
+          <p>Расскажите о задумке — остальные детали можно добавить позже.</p>
         </div>
         <div class="creation-layout">
           <aside class="creation-rail" aria-label="Этапы создания книги">
@@ -206,54 +256,56 @@
             <p class="rail-note">Не нужно знать всё заранее. Достаточно первой идеи.</p>
           </aside>
           <form class="brief-form" id="brief-form">
-          <label class="field-label" for="book-title">Название <span class="optional">(можно изменить позже)</span></label>
-          <input id="book-title" name="title" maxlength="100" placeholder="Например, «Пока город не уснул»">
-
-          <label class="field-label" for="book-author">Автор</label>
-          <input id="book-author" name="author" maxlength="120" placeholder="Ваше имя или псевдоним">
-
           <label class="field-label" for="book-idea">Идея истории</label>
           <textarea id="book-idea" name="idea" rows="5" required maxlength="5000" placeholder="Опишите, что хотите увидеть: герои, событие, настроение, чем всё должно закончиться…"></textarea>
           <div class="field-hint">Не нужно писать идеально — это отправная точка.</div>
 
-          <label class="field-label" for="book-format">Формат истории</label>
-          <select id="book-format" name="format">
-            <option value="novel">Роман</option>
-            <option value="short_story">Рассказ</option>
+          <label class="field-label" for="book-genre">Жанр</label>
+          <select id="book-genre" name="genre">
+            <option>Романтика</option><option>Фэнтези</option><option>Мистика и хоррор</option>
+            <option>Детектив</option><option>Приключения</option><option>Драма</option><option>Другое</option>
           </select>
 
-          <div class="field-row">
-            <div class="field-group">
-              <label class="field-label" for="book-genre">Жанр</label>
-              <select id="book-genre" name="genre">
-                <option>Романтика</option><option>Фэнтези</option><option>Мистика и хоррор</option>
-                <option>Детектив</option><option>Приключения</option><option>Драма</option><option>Другое</option>
+          <details class="creative-tools" id="book-options">
+            <summary>Настроить книгу <span>название, формат и объём</span></summary>
+            <div class="creative-tools-body">
+              <label class="field-label" for="book-title">Название <span class="optional">(можно изменить позже)</span></label>
+              <input id="book-title" name="title" maxlength="100" placeholder="Например, «Пока город не уснул»">
+
+              <label class="field-label" for="book-author">Автор</label>
+              <input id="book-author" name="author" maxlength="120" placeholder="Ваше имя или псевдоним">
+
+              <label class="field-label" for="book-format">Формат истории</label>
+              <select id="book-format" name="format">
+                <option value="novel">Роман</option>
+                <option value="short_story">Рассказ</option>
               </select>
-            </div>
-            <div class="field-group">
+
               <label class="field-label" for="book-language">Язык</label>
               <select id="book-language" name="language"><option value="ru">Русский</option><option value="en">English</option></select>
-            </div>
-          </div>
-          <div class="field-row">
-            <div class="field-group">
-              <label class="field-label" for="book-chapters" id="book-chapters-label">Количество глав</label>
-              <select id="book-chapters" name="chapters"><option value="4">4 — короткая история</option><option value="6" selected>6 — повесть</option><option value="8">8 — длинная повесть</option><option value="10">10 — роман</option><option value="12">12 — большой роман</option><option value="16">16 — очень длинная история</option></select>
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="book-words" id="book-words-label">Ориентир по объёму</label>
-              <select id="book-words" name="words"><option value="10000">Около 10 000 слов</option><option value="20000" selected>Около 20 000 слов</option><option value="30000">Около 30 000 слов</option><option value="50000">Около 50 000 слов</option></select>
-            </div>
-          </div>
-          <label class="field-label" for="book-details">Персонажи и важные детали <span class="optional">(необязательно)</span></label>
-          <textarea id="book-details" name="details" rows="3" maxlength="3000" placeholder="Имена, характеры, место действия, обязательные сцены или финал"></textarea>
-          <details class="creative-tools">
-            <summary>Инструменты автора <span>персонажи и мир</span></summary>
-            <div class="creative-tools-body">
-              <label class="field-label" for="book-characters">Карточки персонажей <span class="optional">(необязательно)</span></label>
-              <textarea id="book-characters" name="characters" rows="3" maxlength="4000" placeholder="Имя — цель — характер — важная связь с другими героями"></textarea>
-              <label class="field-label" for="book-world">Заметки о мире <span class="optional">(необязательно)</span></label>
-              <textarea id="book-world" name="worldNotes" rows="3" maxlength="3000" placeholder="Место и время действия, правила мира, важные ограничения"></textarea>
+
+              <div class="field-row">
+                <div class="field-group">
+                  <label class="field-label" for="book-chapters" id="book-chapters-label">Количество глав</label>
+                  <select id="book-chapters" name="chapters"><option value="4">4 — короткая история</option><option value="6" selected>6 — повесть</option><option value="8">8 — длинная повесть</option><option value="10">10 — роман</option><option value="12">12 — большой роман</option><option value="16">16 — очень длинная история</option></select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="book-words" id="book-words-label">Ориентир по объёму</label>
+                  <select id="book-words" name="words"><option value="10000">Около 10 000 слов</option><option value="20000" selected>Около 20 000 слов</option><option value="30000">Около 30 000 слов</option><option value="50000">Около 50 000 слов</option></select>
+                </div>
+              </div>
+
+              <label class="field-label" for="book-details">Персонажи и важные детали <span class="optional">(необязательно)</span></label>
+              <textarea id="book-details" name="details" rows="3" maxlength="3000" placeholder="Имена, характеры, место действия, обязательные сцены или финал"></textarea>
+              <details class="creative-tools">
+                <summary>Инструменты автора <span>персонажи и мир</span></summary>
+                <div class="creative-tools-body">
+                  <label class="field-label" for="book-characters">Карточки персонажей <span class="optional">(необязательно)</span></label>
+                  <textarea id="book-characters" name="characters" rows="3" maxlength="4000" placeholder="Имя — цель — характер — важная связь с другими героями"></textarea>
+                  <label class="field-label" for="book-world">Заметки о мире <span class="optional">(необязательно)</span></label>
+                  <textarea id="book-world" name="worldNotes" rows="3" maxlength="3000" placeholder="Место и время действия, правила мира, важные ограничения"></textarea>
+                </div>
+              </details>
             </div>
           </details>
           <div class="form-actions">
@@ -282,11 +334,24 @@
           <div class="book-progress"><span id="book-progress-label">0 глав готовы</span><div class="progress-track"><span id="book-progress-bar"></span></div><span id="book-word-count">0 слов</span></div>
         </div>
         <div class="book-actions">
+          <label class="sr-only" for="pdf-theme">Тема обложки PDF</label>
+          <select id="pdf-theme" aria-label="Тема обложки PDF">
+            <option value="genre">Обложка по жанру</option>
+            <option value="classic">Классическая</option>
+            <option value="monochrome">Монохромная</option>
+          </select>
           <button class="button button-primary" id="download-book" type="button">Скачать PDF</button>
+          <button class="button button-secondary" id="download-epub" type="button">Экспорт EPUB</button>
+          <button class="button button-secondary" id="download-docx" type="button">Экспорт DOCX</button>
           <button class="button button-secondary" id="generate-all" type="button">Написать все главы</button>
+          <button class="button button-secondary" id="check-consistency" type="button">Проверить согласованность</button>
+          <button class="button button-secondary" id="share-book" type="button">Поделиться ссылкой</button>
+          <button class="button button-secondary" id="revoke-share" type="button">Отозвать ссылку</button>
           <button class="button button-secondary" id="edit-plan" type="button">Изменить план</button>
           <button class="button button-secondary" id="export-text" type="button">Скачать текст</button>
         </div>
+        <p class="share-status" id="share-status" role="status" aria-live="polite"></p>
+        <p class="consistency-note">Проверка отправит заметки, план и короткие выдержки из глав выбранному ИИ-провайдеру. Отчёт не изменяет рукопись.</p>
         <div class="generation-status book-generation-status" id="book-generation-status" role="status" aria-live="polite" hidden>
           <span class="generation-spinner" aria-hidden="true"></span>
           <span id="book-generation-status-text"></span>
@@ -311,7 +376,25 @@
           <button class="back-link" id="editor-back" type="button">← К книге</button>
           <p class="eyebrow" id="editor-chapter-label">ГЛАВА</p>
           <input class="editor-title-input" id="editor-title" aria-label="Название главы">
-          <div class="editor-tools"><span id="editor-word-count">0 слов</span><button class="button button-secondary button-small" id="regenerate-chapter" type="button">↻ Перегенерировать</button></div>
+          <div class="editor-tools">
+            <span id="editor-word-count">0 слов · 0 мин чтения</span>
+            <div class="revision-controls">
+              <label class="sr-only" for="revision-mode">Что сделать с выделенным фрагментом</label>
+              <select id="revision-mode">
+                <option value="continue">Продолжить</option>
+                <option value="shorten">Переписать короче</option>
+                <option value="dialogue">Добавить диалог</option>
+                <option value="description">Усилить описание</option>
+              </select>
+              <button class="button button-secondary button-small" id="revise-selection" type="button">Изменить выделение</button>
+            </div>
+            <div class="speech-controls">
+              <button class="button button-secondary button-small" id="read-chapter" type="button">▶ Озвучить</button>
+              <button class="button button-secondary button-small" id="stop-reading" type="button" disabled>■ Стоп</button>
+              <span id="reading-status" role="status" aria-live="polite"></span>
+            </div>
+            <button class="button button-secondary button-small" id="regenerate-chapter" type="button">↻ Перегенерировать</button>
+          </div>
           <div class="generation-status" id="generation-status" role="status" aria-live="polite" hidden>
             <span class="generation-spinner" aria-hidden="true"></span>
             <span id="generation-status-text">ИИ пишет главу…</span>
@@ -320,19 +403,29 @@
         <div class="editor-layout">
           <div class="editor-panel">
             <textarea class="chapter-editor" id="chapter-text" aria-label="Текст главы" placeholder="Текст главы появится здесь — его можно сразу редактировать."></textarea>
-            <div class="editor-footer"><span id="save-status">Изменения сохраняются автоматически</span><button class="button button-primary" id="save-chapter" type="button">Сохранить главу</button></div>
+            <div class="editor-footer">
+              <span id="save-status">Изменения сохраняются автоматически</span>
+              <div class="editor-save-actions">
+                <div id="save-conflict-actions" role="group" aria-label="Выбор версии главы" hidden>
+                  <button class="button button-secondary button-small" id="load-cloud-version" type="button">Загрузить облачную</button>
+                  <button class="button button-secondary button-small" id="keep-local-version" type="button">Оставить мою</button>
+                </div>
+                <button class="button button-primary" id="save-chapter" type="button">Сохранить главу</button>
+              </div>
+            </div>
             <section class="version-tools" aria-label="Версии главы">
-              <div><strong>История версий</strong><small>Снимок создаётся перед перегенерацией</small></div>
+              <div><strong>История версий</strong><small>Автоснимок каждые 5 минут во время правок и перед перегенерацией. Хранятся последние 5.</small></div>
               <div class="version-actions">
                 <select id="chapter-version-select" aria-label="Сохранённые версии главы">
                   <option value="">Пока нет сохранённых версий</option>
                 </select>
+                <button class="button button-secondary button-small" id="compare-version" type="button" disabled>Сравнить</button>
                 <button class="button button-secondary button-small" id="save-version" type="button">Сохранить снимок</button>
                 <button class="button button-secondary button-small" id="restore-version" type="button" disabled>Восстановить</button>
               </div>
             </section>
           </div>
-          <aside class="chapter-brief"><p class="eyebrow">ЗАДАЧА ГЛАВЫ</p><p id="editor-summary"></p><div class="brief-divider"></div><p class="eyebrow">ЗАМЕТКА</p><textarea id="chapter-note" rows="4" placeholder="Что важно помнить в этой главе?"></textarea></aside>
+          <aside class="chapter-brief"><p class="eyebrow">ЗАДАЧА ГЛАВЫ</p><p id="editor-summary"></p><div class="brief-divider"></div><label class="eyebrow" for="chapter-note">ЗАМЕТКА</label><textarea id="chapter-note" rows="4" placeholder="Что важно помнить в этой главе?"></textarea></aside>
         </div>
       </section>
 
@@ -340,9 +433,68 @@
     </main>
   </div>
 
+  <main class="shared-book-page" id="shared-book-page" hidden>
+    <a class="brand shared-brand" href="/" aria-label="Литера — главная">
+      <img class="brand-mark" src="/assets/visuals/litera-mark.svg" alt="">
+      <span class="brand-name">литера<span class="brand-period">.</span></span>
+    </a>
+    <p class="eyebrow">КНИГА ПО ПРИВАТНОЙ ССЫЛКЕ</p>
+    <p id="shared-book-status" role="status" aria-live="polite">Загружаем книгу…</p>
+    <article id="shared-book-content" hidden>
+      <header class="shared-book-header">
+        <h1 id="shared-book-title"></h1>
+        <p id="shared-book-meta"></p>
+      </header>
+      <div id="shared-book-chapters"></div>
+      <footer>Ссылка может быть отозвана автором в любой момент.</footer>
+    </article>
+  </main>
+
+  <dialog class="share-dialog" id="share-dialog" aria-labelledby="share-dialog-title">
+    <form id="share-form">
+      <p class="eyebrow">ОБЩИЙ ДОСТУП</p>
+      <h2 id="share-dialog-title">Поделиться рукописью</h2>
+      <p>Любой, у кого есть ссылка, сможет прочитать тексты всех глав. Заметки и история версий не публикуются. Новая ссылка отключит прежнюю; отозвать ссылку можно в любой момент.</p>
+      <label class="field-label" for="share-expiry">Срок действия ссылки</label>
+      <select id="share-expiry">
+        <option value="1">1 день</option>
+        <option value="7" selected>7 дней</option>
+        <option value="30">30 дней</option>
+      </select>
+      <div class="share-link-result" id="share-link-result" hidden>
+        <label class="field-label" for="share-url">Ссылка (показывается только сейчас)</label>
+        <div><input id="share-url" type="url" readonly><button class="button button-secondary button-small" id="copy-share-url" type="button">Копировать</button></div>
+      </div>
+      <p class="share-dialog-status" id="share-dialog-status" role="status" aria-live="polite"></p>
+      <div class="modal-actions">
+        <button class="button button-secondary" id="cancel-share" type="button">Закрыть</button>
+        <button class="button button-primary" id="create-share" type="submit">Создать ссылку</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="version-compare-dialog" id="version-compare-dialog" aria-labelledby="version-compare-title">
+    <div class="version-compare-header">
+      <div><p class="eyebrow">ИСТОРИЯ ГЛАВЫ</p><h2 id="version-compare-title">Сравнение версий</h2></div>
+      <button class="button button-secondary button-small" id="close-version-compare" type="button" aria-label="Закрыть сравнение">Закрыть</button>
+    </div>
+    <div class="version-compare-columns">
+      <section><h3 id="compare-version-heading">Сохранённая версия</h3><pre id="compare-version-text"></pre></section>
+      <section><h3 id="compare-current-heading">Текущий текст</h3><pre id="compare-current-text"></pre></section>
+    </div>
+  </dialog>
+
+  <dialog class="consistency-report-dialog" id="consistency-report-dialog" aria-labelledby="consistency-report-title">
+    <div class="version-compare-header">
+      <div><p class="eyebrow">АНАЛИЗ РУКОПИСИ</p><h2 id="consistency-report-title">Проверка согласованности</h2></div>
+      <button class="button button-secondary button-small" id="close-consistency-report" type="button">Закрыть</button>
+    </div>
+    <pre id="consistency-report-text"></pre>
+  </dialog>
+
   <div class="modal-backdrop" id="confirm-modal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
-      <h2 id="modal-heading">Удалить книгу?</h2><p>Это действие нельзя отменить. Текст и план будут удалены из этого браузера.</p>
+      <h2 id="modal-heading">Переместить книгу в корзину?</h2><p>Её можно будет восстановить в течение 30 дней.</p>
       <div class="modal-actions"><button class="button button-secondary" id="cancel-delete" type="button">Отмена</button><button class="button button-danger" id="confirm-delete" type="button">Удалить</button></div>
     </div>
   </div>

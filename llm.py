@@ -50,8 +50,8 @@ class OpenAICompatibleProvider(LLMProvider):
                     max_tokens=max_tokens,
                     temperature=0.7,
                 )
-        except Exception as error:
-            raise RuntimeError(f"Ошибка LLM-провайдера: {error}") from error
+        except Exception:
+            raise RuntimeError("Ошибка LLM-провайдера.") from None
         text = response.choices[0].message.content
         if not isinstance(text, str) or not text.strip():
             raise RuntimeError("LLM-провайдер вернул пустой ответ.")
@@ -103,12 +103,9 @@ class GigaChatProvider(OpenAICompatibleProvider):
                 with urlopen(request, timeout=30, context=context) as response:
                     token_data = json.loads(response.read().decode("utf-8"))
             except HTTPError as error:
-                details = error.read().decode("utf-8", errors="replace")
-                raise RuntimeError(
-                    f"GigaChat не выдал access token (HTTP {error.code}): {details[:400]}"
-                ) from error
-            except (URLError, TimeoutError) as error:
-                raise RuntimeError(f"Не удалось подключиться к GigaChat: {error}") from error
+                raise RuntimeError(f"GigaChat не выдал access token (HTTP {error.code}).") from None
+            except (URLError, TimeoutError):
+                raise RuntimeError("Не удалось подключиться к GigaChat.") from None
 
             token = token_data.get("access_token")
             if not token:

@@ -1,0 +1,19 @@
+{
+  "name": "Литера — мастерская книг",
+  "short_name": "Литера",
+  "description": "Пишите книги и сохраняйте рукописи в личной библиотеке.",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#171922",
+  "theme_color": "#171922",
+  "icons": [
+    {
+      "src": "/assets/visuals/litera-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
