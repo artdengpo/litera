@@ -440,6 +440,14 @@
     </a>
     <p class="eyebrow">КНИГА ПО ПРИВАТНОЙ ССЫЛКЕ</p>
     <p id="shared-book-status" role="status" aria-live="polite">Загружаем книгу…</p>
+    <div class="shared-reader-controls" id="shared-reader-controls" aria-label="Настройки чтения" hidden>
+      <div class="reader-font-controls" aria-label="Размер текста">
+        <button class="button button-secondary button-small" id="reader-font-decrease" type="button" aria-label="Уменьшить размер текста">А−</button>
+        <span id="reader-font-size" aria-live="polite">16 px</span>
+        <button class="button button-secondary button-small" id="reader-font-increase" type="button" aria-label="Увеличить размер текста">А+</button>
+      </div>
+      <button class="button button-secondary button-small" id="print-shared-book" type="button">Печать</button>
+    </div>
     <article id="shared-book-content" hidden>
       <header class="shared-book-header">
         <h1 id="shared-book-title"></h1>

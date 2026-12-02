@@ -100,6 +100,9 @@ class StaticServingTests(unittest.TestCase):
         self.assertIn('id="share-book"', page)
         self.assertIn('id="share-dialog"', page)
         self.assertIn('id="shared-book-page"', page)
+        self.assertIn('id="reader-font-decrease"', page)
+        self.assertIn('id="reader-font-increase"', page)
+        self.assertIn('id="print-shared-book"', page)
 
     def test_share_link_sql_uses_private_hash_storage_and_allowlisted_public_data(self):
         sql = (server.ROOT / "supabase.sql").read_text(encoding="utf-8")

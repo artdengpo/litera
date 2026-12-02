@@ -30,6 +30,7 @@ const cloudBookVersions = new Map();
 const cloudConflicts = new Map();
 let passwordRecoveryMode = new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery";
 const sharedBookToken = new URLSearchParams(window.location.hash.slice(1)).get("share");
+let sharedFontSize = 16;
 
 function loadBooks() {
   try {
@@ -815,6 +816,7 @@ async function loadSharedBook(token) {
       container.append(section);
     });
     $("#shared-book-content").hidden = false;
+    $("#shared-reader-controls").hidden = false;
     document.title = `${data.title.slice(0, 100)} · Литера`;
     status.hidden = true;
   } catch (error) {
@@ -1892,6 +1894,9 @@ function bindEvents() {
   $("#export-text").addEventListener("click", downloadText);
   $("#check-consistency").addEventListener("click", () => { void checkBookConsistency(); });
   $("#close-consistency-report").addEventListener("click", () => $("#consistency-report-dialog").close());
+  $("#reader-font-decrease").addEventListener("click", () => setSharedFontSize(sharedFontSize - 2));
+  $("#reader-font-increase").addEventListener("click", () => setSharedFontSize(sharedFontSize + 2));
+  $("#print-shared-book").addEventListener("click", () => window.print());
   $("#share-book").addEventListener("click", () => {
     $("#share-dialog-status").textContent = "";
     $("#share-link-result").hidden = true;
@@ -1931,6 +1936,14 @@ function bindEvents() {
     setView("library");
     showToast(synced ? "Книга перемещена в корзину." : "Книга сохранена в корзине на этом устройстве; облачная синхронизация не выполнена.", !synced);
   });
+}
+
+function setSharedFontSize(size) {
+  sharedFontSize = Math.max(14, Math.min(24, size));
+  $("#shared-book-page").style.setProperty("--shared-font-size", `${sharedFontSize}px`);
+  $("#reader-font-size").textContent = `${sharedFontSize} px`;
+  $("#reader-font-decrease").disabled = sharedFontSize === 14;
+  $("#reader-font-increase").disabled = sharedFontSize === 24;
 }
 
 async function initializeApp() {
