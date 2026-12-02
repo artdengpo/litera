@@ -97,6 +97,7 @@ class StaticServingTests(unittest.TestCase):
         self.assertIn('id="read-chapter"', page)
         self.assertIn('id="stop-reading"', page)
         self.assertIn('id="pdf-theme"', page)
+        self.assertIn('id="export-markdown"', page)
         self.assertIn('id="share-book"', page)
         self.assertIn('id="share-dialog"', page)
         self.assertIn('id="shared-book-page"', page)

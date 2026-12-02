@@ -1222,6 +1222,22 @@ function downloadText() {
   downloadBlob(`${book.title}\n\n${book.idea}\n\n${contents}`, `${safeFilename(book.title)}.txt`, "text/plain;charset=utf-8");
 }
 
+function downloadMarkdown() {
+  const book = getActiveBook();
+  if (!book) return;
+  const lines = [`# ${book.title}`, ""];
+  if (book.author?.trim()) lines.push(`**Автор:** ${book.author}`, "");
+  if (book.genre?.trim()) lines.push(`**Жанр:** ${book.genre}`, "");
+  if (book.idea?.trim()) lines.push(book.idea.trim(), "");
+  const sectionName = book.format === "short_story" ? "Часть" : "Глава";
+  book.chapters.forEach((chapter, index) => {
+    lines.push(`## ${sectionName} ${index + 1}. ${chapter.title || "Без названия"}`, "");
+    if (chapter.summary?.trim()) lines.push(`> ${chapter.summary.trim().replace(/\r?\n/g, "\n> ")}`, "");
+    lines.push(chapter.text?.trim() || "_Текст ещё не написан._", "");
+  });
+  downloadBlob(lines.join("\n").trimEnd() + "\n", `${safeFilename(book.title)}.md`, "text/markdown;charset=utf-8");
+}
+
 function exportBackup() {
   const backup = {
     app: "Litera",
@@ -1892,6 +1908,7 @@ function bindEvents() {
   $("#download-epub").addEventListener("click", () => { void exportBook("epub"); });
   $("#download-docx").addEventListener("click", () => { void exportBook("docx"); });
   $("#export-text").addEventListener("click", downloadText);
+  $("#export-markdown").addEventListener("click", downloadMarkdown);
   $("#check-consistency").addEventListener("click", () => { void checkBookConsistency(); });
   $("#close-consistency-report").addEventListener("click", () => $("#consistency-report-dialog").close());
   $("#reader-font-decrease").addEventListener("click", () => setSharedFontSize(sharedFontSize - 2));
